@@ -56,9 +56,20 @@ Key facts:
 - `core_top.sv` has `savestate_supported = 0`; `SNES.sv` ties the `SS_*` ports to 0.
 - `README.md` still says save states won't be supported; this is outdated.
 
-Planned harness (not yet created): `sim/glue/` (cocotb + Icarus for Pocket glue), `sim/system/`
-(GHDL `--synth` → Verilator full-system sim), `sim/models/` (Intel IP behavioural models),
-`sim/scripts/reverse_rbf.py`.
+- The engine's 65816 routine (`savestates.bin`, from upstream `src/savestates*.asm`) must be
+  present in ROM space at `$FF:0000`. It isn't in this repo (Copybara only syncs `rtl/`).
+- Timing (measured in `sim/glue`): load needs the buffer to answer within ~5 master clocks or use a
+  sequential one-word prefetch; save needs write data latched on request.
+
+## Simulation
+
+See `sim/README.md`. Layer 1 tests: `make -C sim/glue` (needs `.venv` with cocotb + pytest; Icarus).
+`sim/glue/models/` holds the reusable 65816-bus and snapshot-buffer models; new glue RTL should be
+tested against them. Upstream files that Icarus rejects get sim-only patches in
+`sim/glue/test_glue.py` (`ICARUS_PATCHES`), never edits to `rtl/upstream/`.
+
+FPGA build in Docker must run as root (the image's Java is root-only). `generate.tcl` writes
+`USE_*` settings into `projects/snes_pocket.qsf`; restore it with `git checkout` after building.
 
 ## Conventions
 

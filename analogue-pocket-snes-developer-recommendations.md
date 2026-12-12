@@ -185,7 +185,7 @@ sim/
 
 ## 4. Development loop
 
-1. Change Pocket glue in `target/pocket/` or `rtl/mister_top/` (not `rtl/upstream/`; see the roadmap §2.5).
+1. Change Pocket glue in `target/pocket/` or `rtl/mister_top/` (not `rtl/upstream/`; see the roadmap §2.6).
 2. Lint: `verilator --lint-only` on the changed SV modules.
 3. Run Layer 1 cocotb tests; inspect failures in GTKWave.
 4. Periodically run Layer 2 against a few ROMs.

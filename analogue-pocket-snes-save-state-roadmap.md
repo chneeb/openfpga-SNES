@@ -6,6 +6,8 @@ Roadmap for adding save-state ("Memories") support to this Analogue Pocket SNES 
 > investigated, ported or designed from scratch. A review of the repository showed that the MiSTer
 > save-state engine is **already merged** here and that part of the Pocket plumbing exists. The
 > remaining work is mainly **Pocket integration**. This version reflects that.
+> Updated the same day with simulation results from `sim/glue` (timing budget) and the
+> `savestates.bin` ROM requirement.
 
 ---
 
@@ -51,6 +53,22 @@ The upstream engine doesn't freeze the hardware and copy flip-flops. Instead:
 So the Pocket side must supply a **random-access buffer of at least 1 MiB** (one slot is enough for
 the Pocket) that both the engine and the host bridge can access.
 
+4. The 65816 routine itself isn't in the RTL. It's assembled from upstream `src/savestates*.asm`
+   (bass assembler, output `savestates.bin`) and lives in **ROM space at `$FF:0000`**: during
+   `ss_busy` the engine redirects ROM fetches there (`rom_addr = {8'hFF, ...}`). On MiSTer it's
+   shipped as `boot1.rom` and downloaded into SDRAM (`ssbin_download`, ioctl index `0x40`). MiSTer
+   only allows save states once it's loaded (`ss_allow = ss_avail & cart_ready & ssbin_ready`).
+   Copybara only syncs upstream `rtl/`, so this repo has neither the source nor the binary.
+5. **Timing:** the routine moves WRAM, VRAM, ARAM etc. by DMA (one byte per 8 master clocks) and
+   doesn't poll the buffer's busy flag between words. Simulation of the real engine
+   (`sim/glue`, `test_latency_budget`) shows:
+   - **Load:** the buffer must return the next 64-bit word within ~5 master clocks (~230 ns), or
+     provide a **sequential one-word prefetch** (as MiSTer's `ddram.sv` does). With prefetch,
+     ≥ 32 clocks of latency are fine.
+   - **Save:** each word must be acknowledged within 32–64 master clocks. The write data must be
+     **latched in the cycle the request is seen**, because the next DMA byte starts overwriting
+     `ddr_do`.
+
 ---
 
 ## 2. Remaining work
@@ -60,8 +78,25 @@ the Pocket) that both the engine and the host bridge can access.
 - **Risk: FPGA fit and timing.** The Pocket's Cyclone V is already well used by the SNES core and its
   enhancement chips. Check resource usage early with the `ntsc` build. If it doesn't fit, consider
   enabling save states only for variants without some chips.
+- **Baseline (2026-12-12, unmodified `ntsc` build, Quartus 21.1.1, 5CEBA4F23C8):** build OK in
+  34 min. Logic **17,740 / 18,480 ALMs (96 %)**, block RAM 257 / 308 blocks (83 %), DSP 24 / 66,
+  pins 224 / 224. Timing analysis already reports **negative setup slack** before any change:
+  21.48 MHz SNES clock worst slack −6.1 ns (TNS −1912 ns) and 85.9 MHz memory clock −2.9 ns
+  (TNS −105 ns) in the slow 85 °C model. Per-clock Fmax (29.6 / 95.2 MHz) is above target, so the
+  failing paths are likely crossings between the two related PLL clocks. With only ~740 ALMs
+  free, `USE_SS = 1` may not fit without trimming something. Compare against these numbers.
 
-### 2.2 Snapshot buffer and adapter (new RTL)
+### 2.2 Provide `savestates.bin` at `$FF:0000`
+- Get `src/savestates*.asm` from upstream and assemble it with bass, or take `boot1.rom` from
+  upstream `releases/`. Add a way to keep it in sync (Copybara only covers `rtl/`).
+- Place it where ROM fetches to `$FF:0000-$FF:FFFF` land on the Pocket (SDRAM ROM space). Options:
+  load it from the SD card as an extra data slot (`data.json`), or bake it into the bitstream
+  (BRAM/MIF) and copy it to SDRAM after the cartridge loads.
+- Check that `$FF:xxxx` doesn't collide with the address range of large cartridges in the Pocket's
+  SDRAM layout.
+- Only advertise save states (or only accept requests) once the binary is in place.
+
+### 2.3 Snapshot buffer and adapter (new RTL)
 Write an adapter that implements the toggle `ddr_req/ddr_ack` protocol on top of Pocket memory.
 
 | Option | Pros | Cons |
@@ -71,9 +106,13 @@ Write an adapter that implements the toggle `ddr_req/ddr_ack` protocol on top of
 | SDRAM (holds ROM) | Large; upstream `sdram.sv` may have spare capacity | ROM fetch timing is critical; check if the controller has a spare port. |
 | BRAM | Simplest | 1 MiB doesn't fit in the device's block RAM. |
 
+Whatever memory is chosen, the adapter must meet the timing in §1 item 5: a sequential read
+prefetch, write data latched on request, and write acknowledge well under 64 master clocks. This
+matters most for PSRAM, which is shared with WRAM/ARAM and sits behind a clock-domain crossing.
+
 Decide this first. It's the main design decision of the project.
 
-### 2.3 Rework `save_state_controller.sv`
+### 2.4 Rework `save_state_controller.sv`
 The existing controller assumes a **streaming** engine (pulse `ss_req`/`ss_ack`, `ss_rnw`, 26-bit
 address, FIFOs to the bridge). That doesn't match `savestates.sv`. New design:
 
@@ -87,7 +126,7 @@ address, FIFOs to the bridge). That doesn't match `savestates.sv`. New design:
   `clk_mem_85_9`.
 - Decide the snapshot size: use the size from the header, or always transfer a fixed maximum.
 
-### 2.4 Wire it up
+### 2.5 Wire it up
 - `SNES.sv`: connect `SS_SAVE`, `SS_LOAD`, `SS_SLOT` (constant 0), `SS_TOSD` (check upstream
   semantics; probably unused on Pocket), the `SS_DDR_*` bus, and `SS_AVAIL`.
 - `core_top.sv`: `savestate_supported = 1`, drive `savestate_addr`, `savestate_size`,
@@ -95,13 +134,13 @@ address, FIFOs to the bridge). That doesn't match `savestates.sv`. New design:
 - Check `pkg/pocket/Cores/agg23.SNES/*.json` for any Memories-related settings required by the
   current openFPGA spec (`sleep_supported` is a separate feature and stays `false`).
 
-### 2.5 Keep upstream syncs working
+### 2.6 Keep upstream syncs working
 `rtl/upstream/` is synced daily from `MiSTer-devel/SNES_MiSTer` by Copybara
 (`.github/copy.bara.sky`, `.github/workflows/upstream.yml`). **Don't edit upstream files directly.**
 If an upstream file must change, add or extend a patch in `.github/upstream_patches/`. Keep Pocket
 glue in `target/pocket/` and `rtl/mister_top/`.
 
-### 2.6 Documentation
+### 2.7 Documentation
 - Update the README save-state section once it works on hardware.
 
 ---
@@ -112,7 +151,8 @@ glue in `target/pocket/` and `rtl/mister_top/`.
 |---|---|---|
 | M0 | Baseline: unmodified core builds with Quartus 21.1 (Docker) and runs on the Pocket | Hardware |
 | M1 | `USE_SS = 1` build fits and meets timing | Quartus report |
-| M2 | Buffer adapter implements the toggle protocol correctly, incl. header-last write and header-first read | Layer 1 sim (cocotb) |
+| M1b | `savestates.bin` is available at `$FF:0000` on the Pocket | Hardware / Signal Tap |
+| M2 | Buffer adapter implements the toggle protocol correctly, incl. header-last write, header-first read and the DMA timing budget | Layer 1 sim (cocotb), reusing `sim/glue` models |
 | M3 | New `save_state_controller` handles the full `0xA0`/`0xA4` + bridge read/write sequence | Layer 1 sim (cocotb) |
 | M4 | Full-system sim: save, run, load reproduces the same WRAM/VRAM/ARAM and frame hashes | Layer 2 sim (Verilator) |
 | M5 | Save/load works on the Pocket with a standard LoROM/HiROM game | Hardware |
