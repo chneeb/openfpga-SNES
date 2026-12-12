@@ -136,7 +136,8 @@ Check:
 iverilog -V | head -1
 verilator --version
 ghdl --version | head -1
-ghdl --synth --help >/dev/null && echo "ghdl synth OK"
+printf 'entity t is port(a: in bit; y: out bit); end; architecture r of t is begin y <= a; end;\n' > /tmp/t.vhd \
+    && ghdl --synth --std=08 --out=verilog /tmp/t.vhd -e t >/dev/null && echo "ghdl synth OK"
 yosys -V
 cocotb-config --version          # with .venv active
 docker run --rm raetro/quartus:21.1 quartus_sh --version
@@ -144,8 +145,14 @@ docker run --rm raetro/quartus:21.1 quartus_sh --version
 
 Possible problems:
 - **Verilator vs. cocotb versions:** recent cocotb needs a recent Verilator (≈ 5.036+). If Debian's
-  is older, use Icarus for Layer 1 or `pip install "cocotb<2"`.
-- **GHDL without synthesis:** if `ghdl --synth` fails, install the YosysHQ **oss-cad-suite**
+  is older (Debian 13 ships 5.032), use Icarus for cocotb tests; Verilator is still fine for
+  linting and the Layer 2 C++ testbench, which doesn't need cocotb.
+- **Icarus `-V` noise:** `iverilog -V` prints "Unable to get version from ...ivlpp/ivl" lines when
+  run without input files. That's harmless.
+- **Docker permission denied** right after `usermod`: log out and back in (or run `newgrp docker`
+  in the current shell).
+- **GHDL without synthesis:** Debian 13's GHDL 5.0.1 (mcode) supports `--synth --out=verilog`
+  (tested on 2026-12-12). If a different build lacks it, install the YosysHQ **oss-cad-suite**
   (https://github.com/YosysHQ/oss-cad-suite-build/releases): unpack it, then
   `source oss-cad-suite/environment`. It bundles a current Verilator, GHDL with synthesis, Yosys and
   GTKWave.
