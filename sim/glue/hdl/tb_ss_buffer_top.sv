@@ -11,6 +11,7 @@ module tb_ss_buffer_top (
     input wire load,
     input wire [1:0] slot,
     input wire flush,
+    output wire engine_idle,
 
     input wire [3:0] ram_size,
     input wire [7:0] rom_type,
@@ -89,9 +90,9 @@ module tb_ss_buffer_top (
       .clk_sys(clk), .clk_mem(clk_mem), .reset(~reset_n), .flush(flush),
       .ddr_addr(ddr_addr), .ddr_do(ddr_do), .ddr_we(ddr_we), .ddr_be(ddr_be),
       .ddr_req(ddr_req), .ddr_ack(ddr_ack), .ddr_di(ddr_di),
-      .hdr_size_dwords(), .engine_idle(),
+      .hdr_size_dwords(), .engine_idle(engine_idle),
       .clk_host(clk_mem), .host_rd(1'b0), .host_wr(1'b0), .host_addr(18'd0),
-      .host_wdata(32'd0), .host_rdata(), .host_flush(1'b0), .host_overflow(),
+      .host_wdata(32'd0), .host_rdata(), .host_flush(1'b0), .host_overflow(), .host_overflow_clr(1'b0),
       .sni_addr(sni_addr), .sni_din(sni_din), .sni_dout(sni_dout),
       .sni_wr_req(sni_wr_req), .sni_rd_req(sni_rd_req), .sni_word(sni_word),
       .sni_ready(sni_ready)

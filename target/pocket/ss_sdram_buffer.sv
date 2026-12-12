@@ -16,6 +16,14 @@
 //     and rises when the access is done (sni_dout valid for reads).
 //   * SNI accesses only start between ROM (channel 0) accesses, so they never
 //     disturb ROM timing.
+//   * sdram.sv can lose sni_ready: a ROM read (rd0 edge) during an SNI write
+//     restarts the shared sequencer, which clears is_sni at st_num 3; the write
+//     still completes, but sni_ready is only set if is_sni is still set. During
+//     a save the CPU fetches the routine through the ROM port, so this happens.
+//     A write without sni_ready after SNI_TIMEOUT cycles is therefore issued
+//     again (it's idempotent, and the controller only accepts the new request
+//     once the hidden one has finished). Reads don't lose sni_ready this way:
+//     is_sni of a read survives a restart until its own CAS at st_num 3.
 //   * sni_addr[24] = 1 selects channel 1, i.e. SDRAM banks 2/3, which the
 //     Pocket port doesn't use (MiSTer keeps WRAM there).
 //   * Each 64-bit word becomes up to four 16-bit accesses. Byte enables are
@@ -27,7 +35,7 @@
 //   * Reads: the bridge samples bridge_rd_data at the *next* read strobe, so a
 //     one-word sequential prefetch keeps host_rdata ready in time.
 //   * Writes go through a small dual-clock FIFO.
-// Memory-side priority: engine > host write > host read.
+// Memory-side priority: host write > engine > host read.
 //
 // The clocks come from one PLL but are handled as unrelated: requests and
 // acks cross as toggles through 2-flop synchronizers, and all multi-bit
@@ -35,7 +43,9 @@
 
 module ss_sdram_buffer #(
     // SNI byte address of slot 0, byte 0. Bit 24 selects SDRAM channel 1.
-    parameter [24:0] BASE_ADDR = 25'h100_0000
+    parameter [24:0] BASE_ADDR = 25'h100_0000,
+    // clk_mem cycles to wait for sni_ready before re-issuing a write
+    parameter [5:0] SNI_TIMEOUT = 6'd32
 ) (
     input wire clk_sys,
     input wire clk_mem,
@@ -66,6 +76,7 @@ module ss_sdram_buffer #(
     output reg  [31:0] host_rdata = 0,
     input  wire        host_flush,  // drop cached/prefetched host read data
     output reg         host_overflow = 0,  // sticky: a host write found the FIFO full
+    input  wire        host_overflow_clr,  // clears host_overflow
 
     // SDRAM controller SNI port (clk_mem)
     output reg  [24:0] sni_addr = 0,
@@ -221,7 +232,7 @@ module ss_sdram_buffer #(
 
   ss_async_fifo #(
       .WIDTH(50),
-      .ADDR_BITS(3)
+      .ADDR_BITS(5)
   ) host_write_fifo (
       .wr_clk(clk_host),
       .wr_en(host_wr),
@@ -303,6 +314,7 @@ module ss_sdram_buffer #(
       hpf_want  <= 0;
     end
     if (host_flush) dem_pending <= 0;
+    if (host_overflow_clr) host_overflow <= 0;
     if (host_wr && hw_full) host_overflow <= 1;
   end
 
@@ -330,7 +342,9 @@ module ss_sdram_buffer #(
 
   localparam SRC_ENGINE = 2'd0, SRC_HOST_WR = 2'd1, SRC_HOST_RD = 2'd2;
   localparam S_IDLE = 3'd0, S_LANE = 3'd1, S_ISSUE = 3'd2, S_SETTLE = 3'd3, S_WAIT = 3'd4,
-      S_GAP = 3'd5;
+      S_GAP = 3'd5, S_RETRY = 3'd6;
+
+  reg  [ 5:0] wait_cnt = 0;
 
   reg  [ 2:0] s_state = S_IDLE;
   reg  [ 1:0] src = SRC_ENGINE;
@@ -355,21 +369,24 @@ module ss_sdram_buffer #(
     case (s_state)
       S_IDLE: begin
         lane <= 0;
-        if (m_req_s != m_ack) begin
-          src       <= SRC_ENGINE;
-          o_base    <= BASE_ADDR + {3'b000, m_addr, 3'b000};
-          o_we      <= m_we;
-          o_be      <= m_we ? m_be : 8'hFF;
-          o_wdata   <= m_wdata;
-          last_lane <= 2'd3;
-          s_state   <= S_LANE;
-        end else if (!hw_empty && !hw_pop) begin
+        // Host writes first: the Pocket writes the whole blob before it sends
+        // the load command and never writes while a save/load runs, so this
+        // only ensures the blob is in SDRAM before the engine reads it.
+        if (!hw_empty && !hw_pop) begin
           src       <= SRC_HOST_WR;
           o_base    <= BASE_ADDR + {5'b00000, hw_addr, 2'b00};
           o_we      <= 1;
           o_be      <= 8'h0F;
           o_wdata   <= {32'd0, hw_data[7:0], hw_data[15:8], hw_data[23:16], hw_data[31:24]};
           last_lane <= 2'd1;
+          s_state   <= S_LANE;
+        end else if (m_req_s != m_ack) begin
+          src       <= SRC_ENGINE;
+          o_base    <= BASE_ADDR + {3'b000, m_addr, 3'b000};
+          o_we      <= m_we;
+          o_be      <= m_we ? m_be : 8'hFF;
+          o_wdata   <= m_wdata;
+          last_lane <= 2'd3;
           s_state   <= S_LANE;
         end else if (h_rreq_s != h_rack_r) begin
           src       <= SRC_HOST_RD;
@@ -401,7 +418,8 @@ module ss_sdram_buffer #(
       S_ISSUE: begin
         if (o_we) sni_wr_req <= 1;
         else sni_rd_req <= 1;
-        s_state <= S_SETTLE;
+        wait_cnt <= 0;
+        s_state  <= S_SETTLE;
       end
 
       S_SETTLE: begin
@@ -410,12 +428,23 @@ module ss_sdram_buffer #(
       end
 
       S_WAIT: begin
+        wait_cnt <= wait_cnt + 1'd1;
         if (sni_ready) begin
           sni_wr_req <= 0;
           sni_rd_req <= 0;
           if (!o_we) rdata[lane*16+:16] <= sni_dout;
           s_state <= S_GAP;
+        end else if (o_we && wait_cnt == SNI_TIMEOUT) begin
+          // Acknowledgement lost (see header): drop the request, issue it again
+          sni_wr_req <= 0;
+          sni_rd_req <= 0;
+          s_state    <= S_RETRY;
         end
+      end
+
+      S_RETRY: begin
+        // Request line low for one cycle so the controller sees a new edge
+        s_state <= S_ISSUE;
       end
 
       S_GAP: begin

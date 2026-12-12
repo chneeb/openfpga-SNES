@@ -243,6 +243,21 @@ for a streaming interface that doesn't match the engine).
   off in every Pocket variant).
 - Still open: the CPU → ARAM timing path.
 
+### 2.5a Findings from the first hardware test (2026-12-12)
+- **`core.json` `"sleep_supported"` must be `true`.** With `false` (as shipped) the Pocket shows
+  "save states not supported" without ever asking the core; the NES core has it `true`. Sleep and
+  Memories share the same save-state commands. Open question: the flag covers every bitstream of
+  the core, so games routed to non-save-state bitstreams report `savestate_supported = 0` while
+  the flag says yes. Check on hardware what the Pocket does then (Memories, sleep).
+- **`sdram.sv` loses `sni_ready`** when a ROM read restarts the shared sequencer during an SNI
+  write (it clears `is_sni` at `st_num` 3; the write completes but `sni_ready` is only set if
+  `is_sni` is still set). During a save the CPU fetches the routine through the ROM port, so this
+  is practically certain. `ss_sdram_buffer` re-issues a write after 32 `clk_mem` without
+  `sni_ready`. The SNI model reproduces the quirk (`lost_ready`). A root-cause fix would be an
+  upstream patch to `sdram.sv` (clear `is_sni` per channel), worth reporting upstream.
+- Host writes now go before engine requests (the blob must be in SDRAM before the engine reads
+  its header), the write FIFO has 32 entries, and a load after a FIFO overflow reports `err`.
+
 ### 2.6 Keep upstream syncs working
 `rtl/upstream/` is synced daily from `MiSTer-devel/SNES_MiSTer` by Copybara
 (`.github/copy.bara.sky`, `.github/workflows/upstream.yml`). **Don't edit upstream files directly.**

@@ -84,7 +84,7 @@ module tb_ss_system_top #(
 );
   wire ss_save, ss_load, engine_idle, engine_flush;
   wire [17:0] hdr_size_dwords;
-  wire host_rd, host_wr, host_flush;
+  wire host_rd, host_wr, host_flush, host_overflow_clr;
   wire [19:2] host_addr;
   wire [31:0] host_wdata;
 
@@ -104,6 +104,8 @@ module tb_ss_system_top #(
       .bridge_wr_data(bridge_wr_data),
       .host_rd(host_rd), .host_wr(host_wr), .host_addr(host_addr), .host_wdata(host_wdata),
       .host_flush(host_flush),
+      .host_overflow(host_overflow),
+      .host_overflow_clr(host_overflow_clr),
       .ss_save(ss_save), .ss_load(ss_load), .ss_busy(ss_busy), .engine_idle(engine_idle),
       .hdr_size_dwords(hdr_size_dwords), .engine_flush(engine_flush)
   );
@@ -140,7 +142,7 @@ module tb_ss_system_top #(
       .hdr_size_dwords(hdr_size_dwords), .engine_idle(engine_idle),
       .clk_host(clk_74a), .host_rd(host_rd), .host_wr(host_wr), .host_addr(host_addr),
       .host_wdata(host_wdata), .host_rdata(bridge_rd_data), .host_flush(host_flush),
-      .host_overflow(host_overflow),
+      .host_overflow(host_overflow), .host_overflow_clr(host_overflow_clr),
       .sni_addr(sni_addr), .sni_din(sni_din), .sni_dout(sni_dout),
       .sni_wr_req(sni_wr_req), .sni_rd_req(sni_rd_req), .sni_word(sni_word),
       .sni_ready(sni_ready)

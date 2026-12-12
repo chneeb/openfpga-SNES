@@ -100,6 +100,21 @@ async def test_roundtrip_rom_traffic_unrelated_clock(dut):
 
 
 @cocotb.test()
+async def test_roundtrip_lost_sni_ready(dut):
+    """Real sdram.sv drops sni_ready for writes hit by a ROM read (see
+    models/sni_port.py). The buffer must recover and keep the data intact."""
+    bus, sdram = await setup(dut, rom_busy=rom_traffic(), jitter=4, seed=5, lost_ready=0.1)
+    payload = make_payload(1024, seed=13)
+    await do_save(dut, bus, payload)
+    assert sdram.lost > 0, "test didn't exercise the quirk"
+    assert bytes(sdram.mem[8:8 + len(payload)]) == payload
+    assert int.from_bytes(sdram.mem[4:8], "little") == (8 + len(payload)) >> 2
+    data = await do_load(dut, bus, len(payload))
+    assert data == payload
+    assert int(dut.engine_idle.value) == 1, "buffer stuck after lost sni_ready"
+
+
+@cocotb.test()
 async def test_flush_after_host_write(dut):
     """After the host replaces the buffer contents, flush drops stale prefetch data."""
     bus, sdram = await setup(dut)

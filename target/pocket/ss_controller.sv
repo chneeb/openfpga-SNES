@@ -57,6 +57,8 @@ module ss_controller #(
     output reg  [19:2] host_addr = 0,
     output reg  [31:0] host_wdata = 0,
     output reg         host_flush = 0,
+    input  wire        host_overflow,          // blob words were lost (clk_74a)
+    output reg         host_overflow_clr = 0,
 
     // Engine and buffer engine side (clk_sys)
     output reg         ss_save = 0,
@@ -99,6 +101,7 @@ module ss_controller #(
     cmd_ack_sync <= {cmd_ack_sync[0], cmd_ack};
 
     host_flush <= 0;
+    host_overflow_clr <= 0;
 
     // Bridge strobes into the buffer's host port
     prev_bridge_rd <= bridge_rd;
@@ -152,8 +155,9 @@ module ss_controller #(
       active <= 0;
       if (cmd_is_load) begin
         savestate_load_busy <= 0;
-        savestate_load_ok   <= cmd_ok;
-        savestate_load_err  <= !cmd_ok;
+        // A blob the buffer didn't fully receive must not count as loaded
+        savestate_load_ok   <= cmd_ok && !host_overflow;
+        savestate_load_err  <= !cmd_ok || host_overflow;
       end else begin
         savestate_start_busy <= 0;
         savestate_start_ok   <= cmd_ok;
@@ -163,6 +167,7 @@ module ss_controller #(
         savestate_size <= {11'd0, hdr_size_dwords, 2'b00} + 32'd11 & ~32'd7;
       end
       host_flush <= 1;
+      host_overflow_clr <= 1;
     end
   end
 

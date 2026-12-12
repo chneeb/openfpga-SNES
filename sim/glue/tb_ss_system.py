@@ -93,6 +93,57 @@ async def test_save_read_write_load(dut):
 
 
 @cocotb.test()
+async def test_save_load_lost_sni_ready(dut):
+    """Like the hardware: some SNI writes never get sni_ready back."""
+    bus, sdram, host = await setup(dut, lost_ready=0.1, seed=9)
+    payload = make_payload(512, seed=33)
+    size, blob = await save_via_host(dut, bus, host, payload)
+    assert sdram.lost > 0, "test didn't exercise the quirk"
+    assert blob[8:8 + len(payload)] == payload
+    sdram.mem[:size] = bytes(size)
+    data = await load_via_host(dut, bus, host, blob, len(payload))
+    assert data == payload
+
+
+@cocotb.test()
+async def test_load_right_after_fast_blob_write(dut):
+    """Blob written at ~2x the documented bridge rate with lost acks, load command right after it: the
+    buffer must commit all blob words before the engine reads the header."""
+    bus, sdram, host = await setup(dut, gap=40, lost_ready=0.2, seed=21)
+    payload = make_payload(512, seed=34)
+    host.gap = 70
+    size, blob = await save_via_host(dut, bus, host, payload)
+    sdram.mem[:size] = bytes(size)
+    host.gap = 40  # ~2x the documented bridge rate ("a few MB/s")
+    await host.write_bytes(BLOB_ADDR, blob)
+    dut._log.info(f"gap {host.gap}: lost acks {sdram.lost}, overflow {int(dut.host_overflow.value)}")
+    await host.command("load")  # no pause between the last write and the command
+    await bus.idle(128)
+    data = await do_load(dut, bus, len(payload), trigger=False)
+    assert await host.wait_result("load") == "ok"
+    assert data == payload
+    assert int(dut.host_overflow.value) == 0
+
+
+@cocotb.test()
+async def test_load_after_fifo_overflow_fails(dut):
+    """If blob words were dropped (write FIFO full) the load reports err."""
+    bus, sdram, host = await setup(dut, gap=2, write_latency=40)
+    payload = make_payload(256, seed=35)
+    blob = b"\x00" * 4 + ((8 + len(payload)) >> 2).to_bytes(4, "little") + payload
+    await host.write_bytes(BLOB_ADDR, blob)
+    assert int(dut.host_overflow.value) == 1, "test didn't overflow the FIFO"
+    # The header survives (first FIFO entries), so the engine runs the load;
+    # only the overflow flag can turn it into err.
+    await host.command("load")
+    await bus.idle(128)
+    await do_load(dut, bus, len(payload), trigger=False)
+    result = await host.wait_result("load")
+    assert result == "err"
+    assert int(dut.host_overflow.value) == 0, "overflow flag not cleared after the result"
+
+
+@cocotb.test()
 async def test_load_without_valid_blob_fails(dut):
     """A blob without the 'SNES' header makes the engine refuse; host gets err."""
     bus, sdram, host = await setup(dut)

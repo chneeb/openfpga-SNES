@@ -522,7 +522,7 @@ module MAIN_SNES (
     if (USE_SS) begin : savestate
       wire engine_idle, engine_flush;
       wire [17:0] hdr_size_dwords;
-      wire host_rd, host_wr, host_flush;
+      wire host_rd, host_wr, host_flush, host_overflow, host_overflow_clr;
       wire [19:2] host_addr;
       wire [31:0] host_wdata;
 
@@ -553,6 +553,8 @@ module MAIN_SNES (
           .host_addr(host_addr),
           .host_wdata(host_wdata),
           .host_flush(host_flush),
+          .host_overflow(host_overflow),
+          .host_overflow_clr(host_overflow_clr),
 
           .ss_save(ss_save),
           .ss_load(ss_load),
@@ -586,7 +588,8 @@ module MAIN_SNES (
           .host_wdata(host_wdata),
           .host_rdata(ss_bridge_rd_data),
           .host_flush(host_flush),
-          .host_overflow(),
+          .host_overflow(host_overflow),
+          .host_overflow_clr(host_overflow_clr),
 
           .sni_addr(ss_sni_addr),
           .sni_din(ss_sni_din),

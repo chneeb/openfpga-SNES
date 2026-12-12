@@ -10,6 +10,14 @@ Behaviour taken from the controller source:
   * Writes: word ? din : {2{din[7:0]}}, byte lane selected by addr[0].
   * Reads: sni_dout = addr[0] && !word ? {buf[15:8], buf[15:8]} : buf.
 
+Known controller quirk (`lost_ready`): when a ROM read (rd0 edge) arrives
+while an SNI write on channel 1 is in progress, the shared sequencer restarts
+and clears is_sni at st_num 3; the write still completes at st_num 7, but
+sni_ready is only set if is_sni is still set, so it never rises. The data is
+written; the acknowledgement is lost. `lost_ready` is the probability that a
+write is hit by this. On real hardware during a save it is close to certain
+for some writes, because the CPU keeps fetching the routine through the ROM port.
+
 Timing is approximate: `latency` clk_mem cycles from start to sni_ready,
 roughly matching the controller's 4 (read) / 7 (write) state steps.
 """
@@ -22,13 +30,15 @@ from cocotb.triggers import ReadOnly, RisingEdge
 
 class SniSdram:
     def __init__(self, dut, size=1 << 25, read_latency=5, write_latency=8,
-                 rom_busy=None, jitter=0, seed=0):
+                 rom_busy=None, jitter=0, seed=0, lost_ready=0.0):
         self.dut = dut
         self.mem = bytearray(size)
         self.read_latency = read_latency
         self.write_latency = write_latency
         self.rom_busy = rom_busy or (lambda: False)
         self.jitter = jitter
+        self.lost_ready = lost_ready
+        self.lost = 0  # writes whose acknowledgement was dropped
         self.rng = random.Random(seed)
         self.accesses = []  # (kind, byte address, word)
         self._task = None
@@ -85,6 +95,13 @@ class SniSdram:
                     self.mem[(addr & ~1) + 1] = (din >> 8) & 0xFF
                 else:
                     self.mem[addr] = din & 0xFF
+                if self.lost_ready and self.rng.random() < self.lost_ready:
+                    # Write done, sni_ready stays low (see module docstring)
+                    self.lost += 1
+                    await ReadOnly()
+                    old_rd = int(dut.sni_rd_req.value)
+                    old_wr = int(dut.sni_wr_req.value)
+                    continue
             else:
                 self.accesses.append(("r", addr, word))
                 buf = self.read16(addr)
