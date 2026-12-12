@@ -1,0 +1,85 @@
+diff --git a/rtl/upstream/sdram.sv b/rtl/upstream/sdram.sv
+index 009c735..90c07e1 100644
+--- a/rtl/upstream/sdram.sv
++++ b/rtl/upstream/sdram.sv
+@@ -139,8 +139,21 @@ module sdram
+ 	wire sni_rd_pending = sni_rd_pending_ | (sni_rd_req && !old_sni_rd);
+ 	wire sni_wr_pending = sni_wr_pending_ | (sni_wr_req && !old_sni_wr);
+ 
++	reg old_rd0, old_rd1, old_wr0, old_wr1, old_sni_rd, old_sni_wr;
++
++	// Pocket: an SNI access on channel 1 must not be cut by a channel 0 request.
++	// The shared sequencer restart would drop its CAS (losing a read, or a write
++	// that still reports sni_ready) and leave the bank open for the next ACTIVE.
++	// Channel 0 edges arriving during the SNI command phase wait until it is
++	// done (at most 4 cycles), and SNI never starts together with a channel 0
++	// edge. Without SNI traffic nothing changes.
++	wire sni_cmd1 = is_sni[1] & (read[1] | write[1]);
++	reg  rd0_wait = 0, wr0_wait = 0;
++	wire rd0_edge = ((rd0 & ~old_rd0) | rd0_wait) & ~sni_cmd1;
++	wire wr0_edge = ((wr0 & ~old_wr0) | wr0_wait) & ~sni_cmd1;
++
+ 	wire can_start_sni =
+-		~rfs & ~rfs1 & (
++		~rfs & ~rfs1 & ~(rd0 & ~old_rd0) & ~(wr0 & ~old_wr0) & ~rd0_wait & ~wr0_wait & (
+ 			(~read[0] & ~read[1]) &
+ 			(~write[0] & ~write[1]));
+ 
+@@ -164,7 +177,6 @@ module sdram
+ 		sni_addr[24] == 1 &
+ 		can_start_sni;
+ 
+-	reg old_rd0, old_rd1, old_wr0, old_wr1, old_sni_rd, old_sni_wr;
+ 	always @(posedge clk) begin
+ 		if (!init_done) begin
+ 			st_num <= 4'd8;
+@@ -199,6 +211,8 @@ module sdram
+ 				sni_ready <= 0;
+ 			end
+ 			
++			rd0_wait <= sni_cmd1 & (rd0_wait | (rd0 & ~old_rd0));
++			wr0_wait <= sni_cmd1 & (wr0_wait | (wr0 & ~old_wr0));
+ 			{old_rd0,old_rd1} <= {rd0,rd1};
+ 			{old_wr0,old_wr1} <= {wr0,wr1};
+ 			{old_sni_rd,old_sni_wr} <= {sni_rd_req,sni_wr_req};
+@@ -254,7 +268,7 @@ module sdram
+ 			end
+ 
+ 			// Handle regular requests. If we started a conflicting SNI request, preempt it.
+-			if (wr0 && !old_wr0) begin
++			if (wr0_edge) begin
+ 				if (sni_read_ch1) begin
+ 					// A SNI read conflicts with a regular write (or vice versa)
+ 					// because SNI cannot change the state machine timing.
+@@ -283,7 +297,7 @@ module sdram
+ 				st_num <= 5;
+ 			end
+ 			
+-			if (rd0 && !old_rd0) begin
++			if (rd0_edge) begin
+ 				// Make sure we don't accidentally preempt a regular write
+ 				// that already preempted a SNI write.
+ 				if (raw_req_test && sni_write_ch1 && !(wr1 && !old_wr1)) begin
+@@ -313,7 +327,7 @@ module sdram
+ 				st_num <= 1;
+ 			end
+ 
+-			if ((wr0 && !old_wr0) || (wr1 && !old_wr1) || (rd1 && !old_rd1) || read[1] || write[0] || write[1]) begin
++			if (wr0_edge || (wr1 && !old_wr1) || (rd1 && !old_rd1) || read[1] || write[0] || write[1]) begin
+ 				rfs <= 0;
+ 			end
+ 		end
+@@ -331,11 +345,11 @@ module sdram
+ 			// waiting for state 0 or 4. This reduces the latency of memory
+ 			// access requests by one cycle since we don't have to wait for
+ 			// the request to reach registers.
+-			if (rd0 && !old_rd0) begin
++			if (rd0_edge) begin
+ 							state[0].CMD  <= raw_req_test ? CTRL_RAS : CTRL_IDLE;
+ 								state[0].ADDR <= addr0[22:0];
+ 								state[0].BANK <= {1'b0,addr0[23]};
+-			end else if (wr0 && !old_wr0 && !rd0) begin
++			end else if (wr0_edge && !rd0) begin
+ 							state[0].CMD  <= CTRL_RAS;
+ 								state[0].ADDR <= addr0[22:0];
+ 								state[0].BANK <= {1'b0,addr0[23]};

@@ -7,6 +7,7 @@ Test harness for the Pocket save-state work. Background and plan:
 | Folder | What | Status |
 |---|---|---|
 | `glue/` | Layer 1: cocotb + Icarus tests for save-state RTL | Engine protocol/timing; SDRAM snapshot buffer |
+| `sdram/` | Layer 1b: `ss_sdram_buffer` + the **real** `sdram.sv` + SDRAM model, Verilator | ROM traffic, protocol checks, save/read-back/write/load |
 | `system/` | Layer 2: GHDL → Verilator full-system sim | Not started |
 | `models/` | Behavioural models of Intel IP (dcfifo, altsyncram) | Not started |
 | `scripts/` | Build helpers | `reverse_rbf.py` |
@@ -16,6 +17,7 @@ Test harness for the Pocket save-state work. Background and plan:
 | Task | Where | Command (from repo root) |
 |---|---|---|
 | Layer 1 tests | Host, `.venv` | `make -C sim/glue` |
+| Layer 1b (real SDRAM) | Host | `sim/sdram/run.sh` (`-GSEED=n`, `-GROM_PCT=95`, `-GHOST_GAP=40`, `-GN_WORDS=8192`) |
 | Waveforms | Host | `make -C sim/glue waves`, then `gtkwave sim/glue/sim_build/<dut>/<dut>.fst` |
 | Lint RTL | Host | `verilator --lint-only -Wall <files>` |
 | VHDL → Verilog (Layer 2) | Host | `ghdl --synth --std=08 --out=verilog ...` |

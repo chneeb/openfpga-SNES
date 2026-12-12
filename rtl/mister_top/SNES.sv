@@ -339,7 +339,6 @@ module MAIN_SNES (
   wire [7:0] B;
 
   // Save-state signals (see the save-state section below)
-  wire snes_refresh;
   wire ss_save, ss_load, ss_avail, ss_engine_busy;
   wire [63:0] ss_ddr_do, ss_ddr_di;
   wire [21:3] ss_ddr_addr;
@@ -498,7 +497,7 @@ module MAIN_SNES (
       // Outputs — unconnected
       .SYSCLKR_CE(),
       .SYSCLKF_CE(),
-      .REFRESH(snes_refresh),
+      .REFRESH(),
       .V224_MODE(),
       .SNI_JOY(),
       .MSU_AUDIO_RESUME(),
@@ -728,9 +727,12 @@ module MAIN_SNES (
       .dout1(),
       .wr1(1'b0),
       .rd1(1'b0),
-      // Refresh as on MiSTer, but only in save-state builds for now: the
-      // snapshot in banks 2/3 isn't kept alive by ROM reads.
-      .rfs1(USE_SS ? snes_refresh : 1'b0),
+      // No refresh: sdram.sv only refreshes on a rd0 edge while rfs1 is high,
+      // and main.REFRESH is high exactly while the CPU is halted (no ROM
+      // reads), so on the Pocket it never refreshes; it would only block SNI
+      // accesses for ~1.9 us per scanline. SDRAM retention covers the snapshot
+      // (the Pocket reads/writes it right after a save / before a load).
+      .rfs1(1'b0),
       .word1(1'b0),
 
       // SNI port: save-state snapshot buffer (channel 1, banks 2/3)

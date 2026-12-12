@@ -66,12 +66,16 @@ Key facts:
   (snapshot in SDRAM channel 1 = banks 2/3 via the controller's SNI port), `ss_async_fifo.sv`.
   Upstream `main.v` exports `SS_ENGINE_BUSY` via `.github/upstream_patches/main.v.patch`. When
   changing that patch, regenerate it from pristine upstream and check it reproduces `main.v`.
-- `rfs1` of `sdram` is tied to 0 in the non-save-state builds, so SDRAM is never auto-refreshed
-  there; `USE_SS` builds drive it from `main.REFRESH`, as MiSTer does.
-- To measure `USE_SS` resource use, the `SS_*` ports must be driven by something non-constant;
-  tied to 0, Quartus prunes the engine. The uncommitted "TEMPORARY fit probe" in `SNES.sv`/`core_top.sv`
-  does that.
-
+- `sdram.sv` SNI port: upstream lets channel 0 (ROM) requests cut an SNI access (dropped CAS,
+  lost or false `sni_ready`, ACTIVE on an open bank). `.github/upstream_patches/sdram.sv.patch`
+  makes ROM edges wait for the SNI command phase (≤4 clk_mem); no effect without SNI traffic.
+  Regenerate it from pristine upstream like `main.v.patch`. Test: `sim/sdram/run.sh` (real
+  `sdram.sv` + SDRAM model + buffer, Verilator).
+- `rfs1` of `sdram` is tied to 0 in all builds. `main.REFRESH` can't help on the Pocket: sdram.sv
+  only refreshes on a `rd0` edge while `rfs1` is high, and REFRESH is high exactly while the CPU is
+  halted. So SDRAM is never auto-refreshed; data lives on retention (seconds).
+- With the `SS_*` ports tied to constants, Quartus prunes the whole engine; resource numbers are
+  only meaningful with the real wiring.
 - The engine's 65816 routine (`savestates.bin`, from upstream `src/savestates*.asm`) must be
   present in ROM space at `$FF:0000`. It isn't in this repo (Copybara only syncs `rtl/`).
 - Timing (measured in `sim/glue`): load needs the buffer to answer within ~5 master clocks or use a

@@ -258,6 +258,24 @@ for a streaming interface that doesn't match the engine).
 - Host writes now go before engine requests (the blob must be in SDRAM before the engine reads
   its header), the write FIFO has 32 entries, and a load after a FIFO overflow reports `err`.
 
+### 2.5b Second hardware round (2026-12-12): `sdram.sv` SNI is not safe during gameplay
+- Memories were offered and a save produced a `.sta`, but restore failed. The `.sta` (Pocket
+  container: 596-byte header with author/core/version/ROM name, then our blob, then an `API`
+  screenshot) showed a correct header, then `SNSN` instead of `SNES`, then one word repeated
+  ~66,000 times: the buffer hung on a lost SNI read.
+- `sim/sdram/` (real `sdram.sv` + SDRAM model + buffer, CPU-like ROM traffic) reproduced it:
+  846 data errors, 2,383 "ACTIVE on open bank" violations. Cause: a ROM `rd0` edge restarts the
+  shared sequencer during an SNI access: a dropped SNI read CAS (no `sni_ready`), a dropped SNI
+  write CAS **with** `sni_ready` (silent data loss), and bank 2 left open.
+- Fix: `.github/upstream_patches/sdram.sv.patch`: channel 0 edges wait while an SNI access is in
+  its command phase (≤4 clk_mem, ~45 ns later ROM data), SNI never starts together with a channel 0
+  edge. Result: 0 data errors, 0 protocol violations, all ROM reads in time (also at 95 % ROM
+  traffic, twice the bridge rate, 64 KiB). Builds without SNI traffic are unaffected.
+- `rfs1` back to 0: `main.REFRESH` never causes a refresh on the Pocket (see CLAUDE.md) and only
+  blocked SNI for ~1.9 µs per scanline, longer than a bridge read may take.
+- The buffer's SNI watchdog stays as a safety net (0 re-issues with the fix).
+- Worth reporting upstream (MiSTer SNES `sdram.sv`).
+
 ### 2.6 Keep upstream syncs working
 `rtl/upstream/` is synced daily from `MiSTer-devel/SNES_MiSTer` by Copybara
 (`.github/copy.bara.sky`, `.github/workflows/upstream.yml`). **Don't edit upstream files directly.**
