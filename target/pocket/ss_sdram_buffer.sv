@@ -16,14 +16,16 @@
 //     and rises when the access is done (sni_dout valid for reads).
 //   * SNI accesses only start between ROM (channel 0) accesses, so they never
 //     disturb ROM timing.
-//   * sdram.sv can lose sni_ready: a ROM read (rd0 edge) during an SNI write
-//     restarts the shared sequencer, which clears is_sni at st_num 3; the write
-//     still completes, but sni_ready is only set if is_sni is still set. During
-//     a save the CPU fetches the routine through the ROM port, so this happens.
-//     A write without sni_ready after SNI_TIMEOUT cycles is therefore issued
-//     again (it's idempotent, and the controller only accepts the new request
-//     once the hidden one has finished). Reads don't lose sni_ready this way:
-//     is_sni of a read survives a restart until its own CAS at st_num 3.
+//   * sdram.sv can lose sni_ready, because ROM requests (rd0 edges) restart its
+//     shared sequencer:
+//       - write: the restart clears is_sni at st_num 3; the write still
+//         completes, but sni_ready is only set if is_sni is still set.
+//       - read: a rd0 edge in the st_num 3 cycle takes over the command slot,
+//         so the SNI read's CAS is never issued, and read/is_sni are cleared.
+//     During a save/load the CPU keeps fetching through the ROM port, so both
+//     happen. An access without sni_ready after SNI_WR/RD_TIMEOUT cycles is issued
+//     again (accesses are idempotent; the controller only accepts the new
+//     request once a hidden one has finished).
 //   * sni_addr[24] = 1 selects channel 1, i.e. SDRAM banks 2/3, which the
 //     Pocket port doesn't use (MiSTer keeps WRAM there).
 //   * Each 64-bit word becomes up to four 16-bit accesses. Byte enables are
@@ -44,8 +46,10 @@
 module ss_sdram_buffer #(
     // SNI byte address of slot 0, byte 0. Bit 24 selects SDRAM channel 1.
     parameter [24:0] BASE_ADDR = 25'h100_0000,
-    // clk_mem cycles to wait for sni_ready before re-issuing a write
-    parameter [5:0] SNI_TIMEOUT = 6'd32
+    // clk_mem cycles to wait for sni_ready before re-issuing an access. Reads
+    // are time-critical for the engine's load DMA and normally take ~8 cycles.
+    parameter [5:0] SNI_WR_TIMEOUT = 6'd32,
+    parameter [5:0] SNI_RD_TIMEOUT = 6'd20
 ) (
     input wire clk_sys,
     input wire clk_mem,
@@ -434,7 +438,7 @@ module ss_sdram_buffer #(
           sni_rd_req <= 0;
           if (!o_we) rdata[lane*16+:16] <= sni_dout;
           s_state <= S_GAP;
-        end else if (o_we && wait_cnt == SNI_TIMEOUT) begin
+        end else if (wait_cnt == (o_we ? SNI_WR_TIMEOUT : SNI_RD_TIMEOUT)) begin
           // Acknowledgement lost (see header): drop the request, issue it again
           sni_wr_req <= 0;
           sni_rd_req <= 0;

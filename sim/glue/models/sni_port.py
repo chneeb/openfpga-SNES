@@ -14,8 +14,10 @@ Known controller quirk (`lost_ready`): when a ROM read (rd0 edge) arrives
 while an SNI write on channel 1 is in progress, the shared sequencer restarts
 and clears is_sni at st_num 3; the write still completes at st_num 7, but
 sni_ready is only set if is_sni is still set, so it never rises. The data is
-written; the acknowledgement is lost. `lost_ready` is the probability that a
-write is hit by this. On real hardware during a save it is close to certain
+written; the acknowledgement is lost. Reads can vanish completely: a rd0 edge
+in the st_num 3 cycle takes over the command slot, so the read's CAS is never
+issued, and read/is_sni are cleared. `lost_ready` is the probability that an
+access (read or write) is hit by this. On real hardware during a save it is close to certain
 for some writes, because the CPU keeps fetching the routine through the ROM port.
 
 Timing is approximate: `latency` clk_mem cycles from start to sni_ready,
@@ -103,6 +105,13 @@ class SniSdram:
                     old_wr = int(dut.sni_wr_req.value)
                     continue
             else:
+                if self.lost_ready and self.rng.random() < self.lost_ready:
+                    # Read dropped, sni_ready stays low (see module docstring)
+                    self.lost += 1
+                    await ReadOnly()
+                    old_rd = int(dut.sni_rd_req.value)
+                    old_wr = int(dut.sni_wr_req.value)
+                    continue
                 self.accesses.append(("r", addr, word))
                 buf = self.read16(addr)
                 if addr & 1 and not word:
