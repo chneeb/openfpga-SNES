@@ -1,0 +1,157 @@
+# Analogue Pocket SNES Save-State Roadmap
+
+Roadmap for adding save-state ("Memories") support to this Analogue Pocket SNES core.
+
+> **Revision note (2026-12-12):** An earlier version of this document assumed save states had to be
+> investigated, ported or designed from scratch. A review of the repository showed that the MiSTer
+> save-state engine is **already merged** here and that part of the Pocket plumbing exists. The
+> remaining work is mainly **Pocket integration**. This version reflects that.
+
+---
+
+## 1. Current state of the repository (verified)
+
+### Already present
+
+| What | Where | Notes |
+|---|---|---|
+| MiSTer save-state engine | `rtl/upstream/savestates.sv`, `savestates_map.sv`, `savestates_regs.sv`, `savestates_sa1.sv`, `savestate_ui.sv` | Synced from upstream in `6ee9fba` (2025-07-07, "[UPSTREAM] Add Save states"). CX4 support followed in `7b1b99d`. |
+| Engine wired into the SNES | `rtl/upstream/main.v` (generate block at the `USE_SS == 1'b1` check) | Includes the APU/SMP/DSP, PPU, DSPn, GSU, CX4 and SA-1 save-state taps. |
+| Pocket host commands `0x00A0` / `0x00A4` | `target/pocket/core_bridge_cmd.v:400,422` | Reports `savestate_supported`, `savestate_addr`, `savestate_size` / `savestate_maxloadsize` and busy/ok/err result codes; raises `savestate_start` / `savestate_load` until acked. |
+| Save-state controller (leftover) | `target/pocket/save_state_controller.sv` | Listed in `target/pocket/core.qip` but **never instantiated**. Written for a different (streaming) interface; see §2. |
+
+### Disabled or missing
+
+| What | Where | State |
+|---|---|---|
+| Engine compiled into the build | `MAIN_SNES` parameter `USE_SS` (`rtl/mister_top/SNES.sv:158`), `generate.tcl` | `USE_SS = 0` everywhere, so the engine isn't synthesized. |
+| Core save-state ports | `rtl/mister_top/SNES.sv:457-477` | `SS_SAVE/SS_LOAD/SS_TOSD/SS_SLOT/SS_DDR_DI/SS_DDR_ACK` tied to 0; outputs unconnected. |
+| Pocket advertises support | `target/pocket/core_top.sv:414` | `savestate_supported = 0`; `savestate_addr/size/maxloadsize` undriven. |
+| Snapshot buffer | none | Upstream expects external memory (MiSTer DDR3). Nothing on the Pocket provides it yet. |
+| README | `README.md:9-13, 53-59` | Still says save states "will not be coming". This predates the 2025 upstream support. |
+
+### How the upstream engine works
+
+The upstream engine doesn't freeze the hardware and copy flip-flops. Instead:
+
+1. On `save`/`load` it hijacks the CPU's **NMI/IRQ vectors** and runs a **65816 save/load routine** on
+   the emulated CPU (`ss_rom_ovr`, `ss_do_ovr`).
+2. The routine reads and writes machine state through memory-mapped registers at `$C0:6000-$6004`
+   (data, address reset, ext-address, RAM size, ROM type). Extra select lines expose APU, DSP, PPU,
+   BSRAM and enhancement-chip state (`aram_sel`, `dsp_regs_sel`, `smp_regs_sel`, `gsu_regs_sel`,
+   `cx4_*`, `dspn_*`, ...).
+3. Data goes to an external buffer through a 64-bit **"DDR" port**:
+   - `ddr_addr[21:3] = {slot[1:0], byte_addr[19:3]}`: 4 slots × up to **1 MiB** each.
+   - **Toggle handshake:** a request is outstanding while `ddr_req != ddr_ack`. The memory side must
+     flip `ddr_ack` to match once the access is done (and return `ddr_di` for reads).
+   - **Not sequential:** on save, the data is written from offset 8 upward, and the **header
+     (size + counter) is written to offset 0 last** (`WRITE_CNTSIZE`). On load, the **header at
+     offset 8 is read first** (`READ_HEAD`) before the data.
+
+So the Pocket side must supply a **random-access buffer of at least 1 MiB** (one slot is enough for
+the Pocket) that both the engine and the host bridge can access.
+
+---
+
+## 2. Remaining work
+
+### 2.1 Enable the engine
+- Set `USE_SS = 1` for the relevant builds (`generate.tcl` via `set_parameter -name USE_SS -entity MAIN_SNES '1`).
+- **Risk: FPGA fit and timing.** The Pocket's Cyclone V is already well used by the SNES core and its
+  enhancement chips. Check resource usage early with the `ntsc` build. If it doesn't fit, consider
+  enabling save states only for variants without some chips.
+
+### 2.2 Snapshot buffer and adapter (new RTL)
+Write an adapter that implements the toggle `ddr_req/ddr_ack` protocol on top of Pocket memory.
+
+| Option | Pros | Cons |
+|---|---|---|
+| PSRAM `cram0` (holds WRAM, 128 KiB used of 16 MiB) | Plenty of free space | Single-port controller (`target/pocket/psram.sv`) is busy with WRAM accesses **while the save routine runs**; needs an arbiter. |
+| PSRAM `cram1` (holds ARAM, 64 KiB used) | Same as above | Same arbitration problem; ARAM access timing is sensitive. |
+| SDRAM (holds ROM) | Large; upstream `sdram.sv` may have spare capacity | ROM fetch timing is critical; check if the controller has a spare port. |
+| BRAM | Simplest | 1 MiB doesn't fit in the device's block RAM. |
+
+Decide this first. It's the main design decision of the project.
+
+### 2.3 Rework `save_state_controller.sv`
+The existing controller assumes a **streaming** engine (pulse `ss_req`/`ss_ack`, `ss_rnw`, 26-bit
+address, FIFOs to the bridge). That doesn't match `savestates.sv`. New design:
+
+- **Save:** Pocket sends `0x00A0` → assert `SS_SAVE` → wait for the engine to finish (`ss_busy` falls)
+  → report `start_ok`. The host then **reads the buffer** over the bridge at `savestate_addr`
+  (`0x4000_0000` region in the existing code) for `savestate_size` bytes.
+- **Load:** the host **writes the buffer** over the bridge, then sends `0x00A4` → assert `SS_LOAD` →
+  wait for the engine → report `load_ok`.
+- Respect `bridge_endian_little = 0` (the existing code byte-swaps on both paths).
+- Clock-domain crossing: bridge on `clk_74a`, engine on the SNES system clock, PSRAM on
+  `clk_mem_85_9`.
+- Decide the snapshot size: use the size from the header, or always transfer a fixed maximum.
+
+### 2.4 Wire it up
+- `SNES.sv`: connect `SS_SAVE`, `SS_LOAD`, `SS_SLOT` (constant 0), `SS_TOSD` (check upstream
+  semantics; probably unused on Pocket), the `SS_DDR_*` bus, and `SS_AVAIL`.
+- `core_top.sv`: `savestate_supported = 1`, drive `savestate_addr`, `savestate_size`,
+  `savestate_maxloadsize`, and connect the bridge read mux for the save-state address range.
+- Check `pkg/pocket/Cores/agg23.SNES/*.json` for any Memories-related settings required by the
+  current openFPGA spec (`sleep_supported` is a separate feature and stays `false`).
+
+### 2.5 Keep upstream syncs working
+`rtl/upstream/` is synced daily from `MiSTer-devel/SNES_MiSTer` by Copybara
+(`.github/copy.bara.sky`, `.github/workflows/upstream.yml`). **Don't edit upstream files directly.**
+If an upstream file must change, add or extend a patch in `.github/upstream_patches/`. Keep Pocket
+glue in `target/pocket/` and `rtl/mister_top/`.
+
+### 2.6 Documentation
+- Update the README save-state section once it works on hardware.
+
+---
+
+## 3. Milestones
+
+| # | Milestone | Verified by |
+|---|---|---|
+| M0 | Baseline: unmodified core builds with Quartus 21.1 (Docker) and runs on the Pocket | Hardware |
+| M1 | `USE_SS = 1` build fits and meets timing | Quartus report |
+| M2 | Buffer adapter implements the toggle protocol correctly, incl. header-last write and header-first read | Layer 1 sim (cocotb) |
+| M3 | New `save_state_controller` handles the full `0xA0`/`0xA4` + bridge read/write sequence | Layer 1 sim (cocotb) |
+| M4 | Full-system sim: save, run, load reproduces the same WRAM/VRAM/ARAM and frame hashes | Layer 2 sim (Verilator) |
+| M5 | Save/load works on the Pocket with a standard LoROM/HiROM game | Hardware |
+| M6 | Enhancement chips: SA-1, GSU (Super FX), CX4, DSPn | Hardware + Layer 2 |
+| M7 | README updated; release | — |
+
+Test cases for M5/M6 on hardware:
+
+| Test | Expected |
+|---|---|
+| Save, play 10 s, load | Returns to the saved point |
+| Save while music plays | Audio resumes cleanly |
+| Save during a screen transition / mode change | No lasting graphical corruption |
+| Save with battery SRAM in use | Cartridge save data intact |
+| Repeated save/load cycles | No progressive corruption |
+| Load a state after power cycle | Works (data comes from the Pocket's storage) |
+
+Upstream has no S-DD1, SPC7110 or BSX save-state taps visible in `savestates.sv` inputs, and those
+chips are disabled in the Pocket builds (`generate.tcl`). They're out of scope.
+
+---
+
+## 4. Estimate
+
+Because the engine already exists, this is an **integration project**. The main uncertainties are:
+
+1. Whether `USE_SS = 1` fits on the FPGA alongside the enhancement chips.
+2. How hard memory arbitration for the snapshot buffer turns out to be.
+
+Rough part-time estimate: a few weeks to reach M5 if fit and arbitration go smoothly. Longer if the
+design has to be trimmed to fit.
+
+---
+
+## 5. Background reading
+
+- Analogue openFPGA developer docs (bridge, host commands, Memories): https://www.analogue.co/developer
+- Upstream MiSTer SNES core: https://github.com/MiSTer-devel/SNES_MiSTer
+- Pocket NES core (another Pocket core with save states, useful for comparing the APF side): https://github.com/agg23/openfpga-NES
+- Verilog intro for software developers: https://projectf.io/posts/verilog-introduction/
+
+See `analogue-pocket-snes-developer-recommendations.md` for the test harness and tooling.

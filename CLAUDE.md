@@ -1,0 +1,71 @@
+# CLAUDE.md
+
+Analogue Pocket (openFPGA) port of the MiSTer SNES core. Fork of `agg23/openfpga-SNES`.
+
+## Repository layout
+
+| Path | Contents |
+|---|---|
+| `rtl/upstream/` | MiSTer SNES core (`main.v` top, mostly VHDL: `SNES.vhd`, `CPU.vhd`, `PPU.vhd`, `SMP.vhd`, `DSP.vhd`, `chip/*`). **Synced automatically; don't hand-edit** (see below). |
+| `rtl/mister_top/SNES.sv` | `MAIN_SNES`: Pocket-side wrapper around upstream `main`. Ties off unused upstream ports, PSRAM for WRAM (`cram0`) and ARAM (`cram1`), `USE_*` feature parameters. |
+| `target/pocket/` | Pocket glue: `core_top.sv` (APF top), `core_bridge_cmd.v` (host commands incl. `0x00A0`/`0x00A4` save states), `psram.sv`, `data_loader.sv`/`data_unloader.sv`, `save_state_controller.sv` (unused), PLLs, Signal Tap file `stp1.stp`. |
+| `platform/pocket/` | Analogue-provided APF platform files. Treat as vendor code. |
+| `projects/` | Quartus project (`snes_pocket.qpf/.qsf`), Quartus **21.1.1 Lite**, Cyclone V. |
+| `generate.tcl` | Build entry point; argument selects the variant (`ntsc`, `pal`, `ntsc_spc`, `none`, `none_pal`) and sets `USE_*` parameters on `MAIN_SNES`. |
+| `pkg/pocket/` | SD card package (core JSONs, platform, assets). Bitstreams go in `pkg/pocket/Cores/agg23.SNES/*.rev`. |
+| `support/` | 65816 loader/test assembly, test data. |
+| `.github/` | CI build (`workflows/build.yml`), upstream sync (`workflows/upstream.yml`, `copy.bara.sky`, `upstream_patches/`). |
+
+## Upstream sync rules
+
+- `rtl/upstream/**` is synced daily from `MiSTer-devel/SNES_MiSTer` by Copybara. Synced commits are
+  prefixed `[UPSTREAM]`.
+- Pocket-specific changes to upstream files must be **patches in `.github/upstream_patches/`**
+  (registered in `copy.bara.sky`), or the next sync will undo them. Prefer putting changes in
+  `rtl/mister_top/` or `target/pocket/` instead.
+- When upstream adds ports to `main`, `rtl/mister_top/SNES.sv` must tie them off or connect them.
+
+## Building
+
+Quartus 21.1 via Docker (same as CI):
+
+```bash
+docker run --rm -v "$PWD":/build -w /build raetro/quartus:21.1 quartus_sh -t generate.tcl ntsc
+```
+
+Output: `projects/output_files/snes_pocket.rbf`. The Pocket needs it bit-reversed (bit order within
+each byte) as `pkg/pocket/Cores/agg23.SNES/snes_main.rev` (`snes_pal.rev`, `snes_spc.rev` for the
+other variants). `build.ps1` does this with hardcoded Windows paths and isn't usable on Linux.
+
+## Current work: save states ("Memories")
+
+Goal: enable the already-merged upstream save-state engine on the Pocket.
+
+- Plan and verified repo state: `analogue-pocket-snes-save-state-roadmap.md`
+- Test harness and tooling: `analogue-pocket-snes-developer-recommendations.md`
+
+Key facts:
+- Engine: `rtl/upstream/savestates*.sv`. It's compiled only when `USE_SS = 1`, which is currently 0
+  everywhere (`SNES.sv`, `generate.tcl`).
+- Engine runs a 65816 routine on the emulated CPU; data goes over a 64-bit "DDR" port with a
+  **toggle** handshake (`ddr_req != ddr_ack` = busy), 1 MiB per slot. The header is written to
+  offset 0 **after** the data on save and read **first** on load, so the buffer must be random
+  access, not a FIFO.
+- `target/pocket/save_state_controller.sv` was written for a streaming interface and doesn't match
+  the engine. It needs a rewrite.
+- `core_top.sv` has `savestate_supported = 0`; `SNES.sv` ties the `SS_*` ports to 0.
+- `README.md` still says save states won't be supported; this is outdated.
+
+Planned harness (not yet created): `sim/glue/` (cocotb + Icarus for Pocket glue), `sim/system/`
+(GHDL `--synth` → Verilator full-system sim), `sim/models/` (Intel IP behavioural models),
+`sim/scripts/reverse_rbf.py`.
+
+## Conventions
+
+- Clocks: `clk_74a` (APF bridge), `clk_sys_21_48` (SNES system), `clk_mem_85_9` (PSRAM/SDRAM),
+  `clk_video_5_37` (video). The unused `save_state_controller.sv` calls the SNES clock `clk_ppu_21_47`.
+  Anything crossing between them needs synchronizers or dual-clock FIFOs (see `synch_3`, `dcfifo`).
+- APF bridge is big-endian (`bridge_endian_little = 0`).
+- Pocket glue is SystemVerilog, formatted in the style of the existing `target/pocket/*.sv` files
+  (2-space indent).
+- Don't commit commercial ROMs. Test ROMs in the repo must be freely redistributable.
