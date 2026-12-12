@@ -80,3 +80,18 @@ def test_savestates_engine():
         ],
         "tb_savestates_engine",
     )
+
+
+def test_ss_sdram_buffer():
+    run(
+        "tb_ss_buffer_top",
+        [
+            "rtl/upstream/savestates.sv",
+            "rtl/upstream/savestates_regs.sv",
+            "rtl/upstream/savestates_map.sv",
+            "rtl/upstream/savestates_sa1.sv",
+            "target/pocket/ss_sdram_buffer.sv",
+            "sim/glue/hdl/tb_ss_buffer_top.sv",
+        ],
+        "tb_ss_buffer",
+    )

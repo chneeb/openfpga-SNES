@@ -58,6 +58,10 @@ Key facts:
 - Scope decision: save states only for chipless + DSP-1..4 games, in a **separate bitstream**
   (DSPn + `USE_SS`, no SA-1/GSU/CX4), chosen by the Chip32 loader. All chips + SS is ~113 % of the
   FPGA; DSPn + SS is ~69 % (synthesis estimates).
+- Snapshot buffer: SDRAM channel 1 (banks 2/3, unused on Pocket) via the controller's SNI port,
+  in `target/pocket/ss_sdram_buffer.sv` (not wired in yet). Tested in `sim/glue/tb_ss_buffer.py`.
+- `rfs1` of `sdram` is tied to 0 on the Pocket, so SDRAM is never auto-refreshed; MiSTer drives it
+  from `main.REFRESH`.
 - To measure `USE_SS` resource use, the `SS_*` ports must be driven by something non-constant;
   tied to 0, Quartus prunes the engine. The uncommitted "TEMPORARY fit probe" in `SNES.sv`/`core_top.sv`
   does that.

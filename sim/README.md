@@ -6,7 +6,7 @@ Test harness for the Pocket save-state work. Background and plan:
 
 | Folder | What | Status |
 |---|---|---|
-| `glue/` | Layer 1: cocotb + Icarus tests for save-state RTL | Upstream engine protocol and timing tests |
+| `glue/` | Layer 1: cocotb + Icarus tests for save-state RTL | Engine protocol/timing; SDRAM snapshot buffer |
 | `system/` | Layer 2: GHDL → Verilator full-system sim | Not started |
 | `models/` | Behavioural models of Intel IP (dcfifo, altsyncram) | Not started |
 | `scripts/` | Build helpers | `reverse_rbf.py` |
@@ -47,6 +47,12 @@ git checkout projects/snes_pocket.qsf   # generate.tcl saves its USE_* settings 
 - `models/snes_cpu_bus.py`: replays the 65816 bus cycles of upstream `src/savestates.asm`
   (CPU reads/writes, NMI vector fetch, `rti`, DMA to/from `SSDATA` at 8 master clocks per byte).
   It doesn't execute 65816 code.
+- `tb_ss_buffer.py` + `hdl/tb_ss_buffer_top.sv`: real engine + `target/pocket/ss_sdram_buffer.sv`
+  against `models/sni_port.py`.
+- `models/ss_routine.py`: the routine's save/load bus sequence (`do_save`, `do_load`), shared.
+- `models/sni_port.py`: the SDRAM controller's SNI port, written from `rtl/upstream/sdram.sv`. It's
+  a model; the real controller doesn't run under Icarus (crash on arrays of packed structs), and
+  cocotb 2.x needs Verilator ≥ 5.036.
 - `models/ss_ddr_memory.py`: the snapshot buffer behind the engine's "DDR" port (toggle handshake,
   data latched when the request is seen, configurable latency, optional one-word prefetch). This is
   the behaviour the Pocket buffer adapter must reproduce.

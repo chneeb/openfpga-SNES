@@ -157,7 +157,36 @@ Whatever memory is chosen, the adapter must meet the timing in §1 item 5: a seq
 prefetch, write data latched on request, and write acknowledge well under 64 master clocks. This
 matters most for PSRAM, which is shared with WRAM/ARAM and sits behind a clock-domain crossing.
 
-Decide this first. It's the main design decision of the project.
+**Decision (2026-12-12): SDRAM through the upstream controller's SNI port, channel 1 (banks 2/3).**
+- `rtl/upstream/sdram.sv` has two channels plus an `sni_*` port. On MiSTer, channel 0 = ROM
+  (banks 0/1) and channel 1 = WRAM (banks 2/3). The Pocket moved WRAM to PSRAM, so
+  **channel 1 and banks 2/3 are unused** (`SNES.sv` ties port 1 and SNI to 0).
+- Port 1 itself is unsuitable: its requests are edge-triggered in lock-step with the SNES bus, and
+  any `rd1`/`wr1` edge restarts the controller's shared 8-step command sequence, which could
+  disturb an in-flight ROM access. The SNI port was made for this: an access only starts while no
+  channel 0/1 access is in flight (`can_start_sni`), and colliding ROM requests pre-empt it.
+  `sni_addr[24] = 1` selects channel 1.
+- This avoids PSRAM entirely: no arbitration with WRAM/ARAM, and no extra load on the PSRAM paths
+  that already fail timing.
+- Implemented in `target/pocket/ss_sdram_buffer.sv`: engine toggle handshake (clk_sys) → up to four
+  16-bit SNI accesses per 64-bit word (clk_mem), write data latched on request, one-word sequential
+  prefetch, `flush` input for after host writes, byte enables honoured.
+- Tested in `sim/glue/tb_ss_buffer.py` with the **real engine** and a **model** of the SNI port
+  (Python, written from the controller source): round trip, header byte enables, ROM traffic plus a
+  drifting clk_mem, flush after host write. Margin: works with up to 24 clk_mem per 16-bit access
+  under 50 % ROM traffic; nominal is ~5 (read) / ~8 (write). Disabling the prefetch makes the
+  round-trip test fail, as it should.
+- Not yet tested against the real `sdram.sv`: Icarus crashes on it (array of packed structs), and
+  cocotb 2.x needs Verilator ≥ 5.036 (Debian 13 has 5.032). Options: oss-cad-suite Verilator, or
+  the Layer 2 C++ simulation.
+
+**Possible existing problem: SDRAM refresh.** The controller only issues auto-refresh when `rfs1`
+is high. MiSTer drives it from `SNES_REFRESH`; the Pocket ties `rfs1` to 0 and leaves `main`'s
+`REFRESH` output unconnected, so **the Pocket core never refreshes SDRAM**. ROM survives because
+constant reads re-activate its rows, and DRAM retains data far longer than the worst-case 64 ms at
+room temperature. A snapshot sitting in banks 2/3 has no such protection between the engine
+writing it and the host reading it. Fix: connect `main.REFRESH` to `rfs1`, as MiSTer does. Check
+ROM behaviour on hardware afterwards.
 
 ### 2.4 Rework `save_state_controller.sv`
 The existing controller assumes a **streaming** engine (pulse `ss_req`/`ss_ack`, `ss_rnw`, 26-bit
