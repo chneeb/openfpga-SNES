@@ -29,8 +29,11 @@ def make_payload(length, seed=1):
     return MAGIC + b"\x00" * 4 + body  # magic + reserved, as savestates.asm writes
 
 
-async def do_save(dut, bus, payload):
-    await pulse(dut, "save")
+async def do_save(dut, bus, payload, trigger=True):
+    """Run the save routine. trigger=False when something else (the
+    controller) already requested the save from the engine."""
+    if trigger:
+        await pulse(dut, "save")
     assert await bus.enter_routine() == ENTRY_SAVE
     assert int(dut.ss_busy.value) == 1, "ss_busy should rise on the NMI vector fetch"
 
@@ -47,8 +50,9 @@ async def do_save(dut, bus, payload):
     assert int(dut.ss_busy.value) == 0
 
 
-async def do_load(dut, bus, length) -> bytes:
-    await pulse(dut, "load")
+async def do_load(dut, bus, length, trigger=True) -> bytes:
+    if trigger:
+        await pulse(dut, "load")
     await bus.idle(32)  # engine reads the header (READ_HEAD) on its own
     vector = await bus.enter_routine()
     if int(dut.ss_busy.value) == 0:

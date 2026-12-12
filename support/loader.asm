@@ -165,11 +165,30 @@ core r8 // Boot SPC7110/SDD1/BSX core
 jp send_chip
 
 check_pal:
+// Cores: 0 main, 2 PAL (all chips, no save states);
+//        3 main_ss, 4 PAL_SS (no chip or DSP1-4/ST01x only, with save states)
+ld r9,#0 // NTSC
+ld r10,#3
 cmp r3,#1 // Check if PAL
-jp nz, send_chip
-// It's PAL
-ld r8,#2
-core r8
+jp nz, check_ss
+ld r9,#2 // PAL
+ld r10,#4
+
+check_ss:
+cmp r4,#0 // No enhancement chip (incl. S-RTC)
+jp z, ss_core
+cmp r4,#0x80
+jp c, plain_core // 0x10-0x70: CX4, SA-1, GSU, ...
+cmp r4,#0xC0
+jp c, ss_core // 0x80-0xB0: DSP1-4, ST010/ST011
+
+plain_core:
+core r9
+jp send_chip
+
+ss_core:
+log_string("Using save state core")
+core r10
 
 send_chip:
 log_string("Sending chip type")

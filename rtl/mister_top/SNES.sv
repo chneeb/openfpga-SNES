@@ -4,6 +4,27 @@ module MAIN_SNES (
 
     input wire core_reset,
 
+    // Save states (APF host commands and bridge, clk_74a domain).
+    // Only active in builds with USE_SS = 1.
+    input  wire        clk_74a,
+    output wire        ss_supported,
+    input  wire        savestate_start,
+    output wire        savestate_start_ack,
+    output wire        savestate_start_busy,
+    output wire        savestate_start_ok,
+    output wire        savestate_start_err,
+    input  wire        savestate_load,
+    output wire        savestate_load_ack,
+    output wire        savestate_load_busy,
+    output wire        savestate_load_ok,
+    output wire        savestate_load_err,
+    output wire [31:0] savestate_size,
+    input  wire        bridge_rd,
+    input  wire        bridge_wr,
+    input  wire [31:0] bridge_addr,
+    input  wire [31:0] bridge_wr_data,
+    output wire [31:0] ss_bridge_rd_data,
+
     input [64:0] rtc,
 
     // Settings
@@ -317,6 +338,19 @@ module MAIN_SNES (
   wire [7:0] G;
   wire [7:0] B;
 
+  // Save-state signals (see the save-state section below)
+  wire snes_refresh;
+  wire ss_save, ss_load, ss_avail, ss_engine_busy;
+  wire [63:0] ss_ddr_do, ss_ddr_di;
+  wire [21:3] ss_ddr_addr;
+  wire ss_ddr_we, ss_ddr_req, ss_ddr_ack;
+  wire [7:0] ss_ddr_be;
+
+  // SDRAM SNI port (channel 1 = banks 2/3, unused otherwise)
+  wire [24:0] ss_sni_addr;
+  wire [15:0] ss_sni_din, ss_sni_dout;
+  wire ss_sni_wr_req, ss_sni_rd_req, ss_sni_word, ss_sni_ready;
+
   main #(
       .USE_CX4(USE_CX4),
       .USE_SDD1(USE_SDD1),
@@ -454,28 +488,136 @@ module MAIN_SNES (
       .CC_DIP(8'b0),
       .DSP_FREQ(1'b0),
       .MSU_AUDIO_SECTOR(22'b0),
-      .SS_SAVE(1'b0),
+      .SS_SAVE(ss_save),
       .SS_TOSD(1'b0),
-      .SS_LOAD(1'b0),
+      .SS_LOAD(ss_load),
       .SS_SLOT(2'b0),
-      .SS_DDR_DI(64'b0),
-      .SS_DDR_ACK(1'b0),
+      .SS_DDR_DI(ss_ddr_di),
+      .SS_DDR_ACK(ss_ddr_ack),
 
       // Outputs — unconnected
       .SYSCLKR_CE(),
       .SYSCLKF_CE(),
-      .REFRESH(),
+      .REFRESH(snes_refresh),
       .V224_MODE(),
       .SNI_JOY(),
       .MSU_AUDIO_RESUME(),
       .MSU_RESUME_SECTOR(),
-      .SS_AVAIL(),
-      .SS_DDR_DO(),
-      .SS_DDR_ADDR(),
-      .SS_DDR_WE(),
-      .SS_DDR_BE(),
-      .SS_DDR_REQ()
+      .SS_AVAIL(ss_avail),
+      .SS_ENGINE_BUSY(ss_engine_busy),
+      .SS_DDR_DO(ss_ddr_do),
+      .SS_DDR_ADDR(ss_ddr_addr),
+      .SS_DDR_WE(ss_ddr_we),
+      .SS_DDR_BE(ss_ddr_be),
+      .SS_DDR_REQ(ss_ddr_req)
   );
+
+  // ---------------------------------------------------------------------------
+  // Save states: controller (APF commands/bridge) + SDRAM snapshot buffer
+  // ---------------------------------------------------------------------------
+
+  assign ss_supported = USE_SS;
+
+  generate
+    if (USE_SS) begin : savestate
+      wire engine_idle, engine_flush;
+      wire [17:0] hdr_size_dwords;
+      wire host_rd, host_wr, host_flush;
+      wire [19:2] host_addr;
+      wire [31:0] host_wdata;
+
+      ss_controller controller (
+          .clk_74a(clk_74a),
+          .clk_sys(clk_sys),
+          .allow(ss_avail & RESET_N),
+
+          .savestate_start(savestate_start),
+          .savestate_start_ack(savestate_start_ack),
+          .savestate_start_busy(savestate_start_busy),
+          .savestate_start_ok(savestate_start_ok),
+          .savestate_start_err(savestate_start_err),
+          .savestate_load(savestate_load),
+          .savestate_load_ack(savestate_load_ack),
+          .savestate_load_busy(savestate_load_busy),
+          .savestate_load_ok(savestate_load_ok),
+          .savestate_load_err(savestate_load_err),
+          .savestate_size(savestate_size),
+
+          .bridge_rd(bridge_rd),
+          .bridge_wr(bridge_wr),
+          .bridge_addr(bridge_addr),
+          .bridge_wr_data(bridge_wr_data),
+
+          .host_rd(host_rd),
+          .host_wr(host_wr),
+          .host_addr(host_addr),
+          .host_wdata(host_wdata),
+          .host_flush(host_flush),
+
+          .ss_save(ss_save),
+          .ss_load(ss_load),
+          .ss_busy(ss_engine_busy),
+          .engine_idle(engine_idle),
+          .hdr_size_dwords(hdr_size_dwords),
+          .engine_flush(engine_flush)
+      );
+
+      ss_sdram_buffer buffer (
+          .clk_sys(clk_sys),
+          .clk_mem(clk_mem),
+          .reset(~RESET_N),
+          .flush(engine_flush),
+
+          .ddr_addr(ss_ddr_addr),
+          .ddr_do(ss_ddr_do),
+          .ddr_we(ss_ddr_we),
+          .ddr_be(ss_ddr_be),
+          .ddr_req(ss_ddr_req),
+          .ddr_ack(ss_ddr_ack),
+          .ddr_di(ss_ddr_di),
+
+          .hdr_size_dwords(hdr_size_dwords),
+          .engine_idle(engine_idle),
+
+          .clk_host(clk_74a),
+          .host_rd(host_rd),
+          .host_wr(host_wr),
+          .host_addr(host_addr),
+          .host_wdata(host_wdata),
+          .host_rdata(ss_bridge_rd_data),
+          .host_flush(host_flush),
+          .host_overflow(),
+
+          .sni_addr(ss_sni_addr),
+          .sni_din(ss_sni_din),
+          .sni_dout(ss_sni_dout),
+          .sni_wr_req(ss_sni_wr_req),
+          .sni_rd_req(ss_sni_rd_req),
+          .sni_word(ss_sni_word),
+          .sni_ready(ss_sni_ready)
+      );
+    end else begin : no_savestate
+      assign ss_save = 0;
+      assign ss_load = 0;
+      assign ss_ddr_di = 0;
+      assign ss_ddr_ack = 0;
+      assign savestate_start_ack = 0;
+      assign savestate_start_busy = 0;
+      assign savestate_start_ok = 0;
+      assign savestate_start_err = 0;
+      assign savestate_load_ack = 0;
+      assign savestate_load_busy = 0;
+      assign savestate_load_ok = 0;
+      assign savestate_load_err = 0;
+      assign savestate_size = 0;
+      assign ss_bridge_rd_data = 0;
+      assign ss_sni_addr = 0;
+      assign ss_sni_din = 0;
+      assign ss_sni_wr_req = 0;
+      assign ss_sni_rd_req = 0;
+      assign ss_sni_word = 0;
+    end
+  endgenerate
 
   wire reset = core_reset | cart_download | spc_download | bk_loading | clearing_ram | msu_data_download | parser_delay != 0;
 
@@ -542,6 +684,29 @@ module MAIN_SNES (
   wire ROM_WORD;
   wire [15:0] ROM_D;
   wire [15:0] ROM_Q;
+  wire [15:0] sdram_rom_q;
+
+  // Save-state routine (upstream savestates.bin) at ROM $FF:0000-$FF:0FFF.
+  // MiSTer downloads it into SDRAM; here it lives in block RAM. Normal carts
+  // never reach this range (no supported ROM is that large).
+  generate
+    if (USE_SS) begin : ss_rom
+      wire [15:0] boot_q;
+      // Clocked by clk_sys: data is ready one SNES clock after the address,
+      // well before the CPU samples it, and nothing crosses clock domains.
+      ss_boot_rom boot_rom (
+          .clk (clk_sys),
+          .addr(ROM_ADDR[11:1]),
+          .q   (boot_q)
+      );
+      wire boot_sel = ROM_ADDR[23:12] == 12'hFF0;
+      // Same byte-lane behaviour as sdram.sv dout0 for odd byte reads
+      assign ROM_Q = !boot_sel ? sdram_rom_q :
+                     ROM_ADDR[0] && !ROM_WORD ? {boot_q[15:8], boot_q[15:8]} : boot_q;
+    end else begin : no_ss_rom
+      assign ROM_Q = sdram_rom_q;
+    end
+  endgenerate
 
   sdram sdram (
       .init(0),  //~clock_locked),
@@ -549,7 +714,7 @@ module MAIN_SNES (
 
       .addr0(cart_download ? ioctl_addr : ROM_ADDR),
       .din0 (cart_download ? ioctl_dout : ROM_D),
-      .dout0(ROM_Q),
+      .dout0(sdram_rom_q),
       .rd0  (~cart_download & (RESET_N ? ~ROM_OE_N : RFSH)),
       .wr0  (cart_download ? ioctl_wr : ~ROM_WE_N),
       .word0(cart_download | ROM_WORD),
@@ -560,17 +725,19 @@ module MAIN_SNES (
       .dout1(),
       .wr1(1'b0),
       .rd1(1'b0),
-      .rfs1(1'b0),
+      // Refresh as on MiSTer, but only in save-state builds for now: the
+      // snapshot in banks 2/3 isn't kept alive by ROM reads.
+      .rfs1(USE_SS ? snes_refresh : 1'b0),
       .word1(1'b0),
 
-      // SNI host access — unused
-      .sni_addr(25'b0),
-      .sni_din(16'b0),
-      .sni_dout(),
-      .sni_wr_req(1'b0),
-      .sni_rd_req(1'b0),
-      .sni_word(1'b0),
-      .sni_ready(),
+      // SNI port: save-state snapshot buffer (channel 1, banks 2/3)
+      .sni_addr(ss_sni_addr),
+      .sni_din(ss_sni_din),
+      .sni_dout(ss_sni_dout),
+      .sni_wr_req(ss_sni_wr_req),
+      .sni_rd_req(ss_sni_rd_req),
+      .sni_word(ss_sni_word),
+      .sni_ready(ss_sni_ready),
 
       // Actual SDRAM interface
       .SDRAM_DQ(dram_dq),

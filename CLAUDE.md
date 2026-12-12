@@ -33,6 +33,9 @@ Quartus 21.1 via Docker (same as CI):
 docker run --rm -v "$PWD":/build -w /build raetro/quartus:21.1 quartus_sh -t generate.tcl ntsc
 ```
 
+Append `fast` (e.g. `generate.tcl ntsc_ss fast`) for a quicker local test build with lower fitter
+effort; its timing results aren't comparable, so never use it for releases.
+
 Output: `projects/output_files/snes_pocket.rbf`. The Pocket needs it bit-reversed (bit order within
 each byte) as `pkg/pocket/Cores/agg23.SNES/snes_main.rev` (`snes_pal.rev`, `snes_spc.rev` for the
 other variants). `build.ps1` does this with hardcoded Windows paths and isn't usable on Linux.
@@ -58,10 +61,13 @@ Key facts:
 - Scope decision: save states only for chipless + DSP-1..4 games, in a **separate bitstream**
   (DSPn + `USE_SS`, no SA-1/GSU/CX4), chosen by the Chip32 loader. All chips + SS is ~113 % of the
   FPGA; DSPn + SS is ~69 % (synthesis estimates).
-- Snapshot buffer: SDRAM channel 1 (banks 2/3, unused on Pocket) via the controller's SNI port,
-  in `target/pocket/ss_sdram_buffer.sv` (not wired in yet). Tested in `sim/glue/tb_ss_buffer.py`.
-- `rfs1` of `sdram` is tied to 0 on the Pocket, so SDRAM is never auto-refreshed; MiSTer drives it
-  from `main.REFRESH`.
+- Save-state RTL (all in `target/pocket/`, instantiated in `MAIN_SNES` when `USE_SS = 1`):
+  `ss_controller.sv` (APF `0x00A0`/`0x00A4` + bridge at `0x4000_0000`), `ss_sdram_buffer.sv`
+  (snapshot in SDRAM channel 1 = banks 2/3 via the controller's SNI port), `ss_async_fifo.sv`.
+  Upstream `main.v` exports `SS_ENGINE_BUSY` via `.github/upstream_patches/main.v.patch`. When
+  changing that patch, regenerate it from pristine upstream and check it reproduces `main.v`.
+- `rfs1` of `sdram` is tied to 0 in the non-save-state builds, so SDRAM is never auto-refreshed
+  there; `USE_SS` builds drive it from `main.REFRESH`, as MiSTer does.
 - To measure `USE_SS` resource use, the `SS_*` ports must be driven by something non-constant;
   tied to 0, Quartus prunes the engine. The uncommitted "TEMPORARY fit probe" in `SNES.sv`/`core_top.sv`
   does that.

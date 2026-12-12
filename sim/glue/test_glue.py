@@ -90,8 +90,30 @@ def test_ss_sdram_buffer():
             "rtl/upstream/savestates_regs.sv",
             "rtl/upstream/savestates_map.sv",
             "rtl/upstream/savestates_sa1.sv",
+            "target/pocket/ss_async_fifo.sv",
             "target/pocket/ss_sdram_buffer.sv",
             "sim/glue/hdl/tb_ss_buffer_top.sv",
         ],
         "tb_ss_buffer",
     )
+
+
+def test_ss_system():
+    run(
+        "tb_ss_system_top",
+        [
+            "rtl/upstream/savestates.sv",
+            "rtl/upstream/savestates_regs.sv",
+            "rtl/upstream/savestates_map.sv",
+            "rtl/upstream/savestates_sa1.sv",
+            "target/pocket/ss_async_fifo.sv",
+            "target/pocket/ss_sdram_buffer.sv",
+            "target/pocket/ss_controller.sv",
+            "sim/glue/hdl/tb_ss_system_top.sv",
+        ],
+        "tb_ss_system",
+    )
+
+
+def test_ss_boot_rom():
+    run("ss_boot_rom", ["target/pocket/ss_boot_rom.sv"], "tb_ss_boot_rom")

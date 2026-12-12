@@ -6,12 +6,26 @@ package require ::quartus::project
 # Required for compilation
 package require ::quartus::flow
 
-if { $argc != 1 } {
-  puts "Exactly 1 argument required"
+# Usage: generate.tcl <variant> [fast]
+# "fast" lowers fitter effort for local test builds (several minutes quicker).
+# Timing results differ from the normal profile; release/CI builds must not use it.
+if { $argc < 1 || $argc > 2 || ($argc == 2 && [lindex $argv 1] != "fast") } {
+  puts "Usage: generate.tcl <variant> \[fast\]"
   exit
 }
 
 project_open projects/snes_pocket.qpf
+
+if { $argc == 2 } {
+  puts "Fast development profile: lower fitter effort, no physical synthesis"
+  set_global_assignment -name OPTIMIZATION_MODE "BALANCED"
+  set_global_assignment -name FITTER_EFFORT "FAST FIT"
+  set_global_assignment -name FITTER_AGGRESSIVE_ROUTABILITY_OPTIMIZATION AUTOMATICALLY
+  set_global_assignment -name PHYSICAL_SYNTHESIS_ASYNCHRONOUS_SIGNAL_PIPELINING OFF
+  set_global_assignment -name PHYSICAL_SYNTHESIS_COMBO_LOGIC OFF
+  set_global_assignment -name PHYSICAL_SYNTHESIS_REGISTER_DUPLICATION OFF
+  set_global_assignment -name PHYSICAL_SYNTHESIS_REGISTER_RETIMING OFF
+}
 
 if { [lindex $argv 0] == "ntsc" } {
   puts "NTSC"

@@ -49,6 +49,8 @@ git checkout projects/snes_pocket.qsf   # generate.tcl saves its USE_* settings 
   It doesn't execute 65816 code.
 - `tb_ss_buffer.py` + `hdl/tb_ss_buffer_top.sv`: real engine + `target/pocket/ss_sdram_buffer.sv`
   against `models/sni_port.py`.
+- `tb_ss_system.py` + `hdl/tb_ss_system_top.sv`: end to end. APF commands and bridge
+  (`models/apf_bridge.py`) → `ss_controller.sv` → engine → `ss_sdram_buffer.sv` → SNI model.
 - `models/ss_routine.py`: the routine's save/load bus sequence (`do_save`, `do_load`), shared.
 - `models/sni_port.py`: the SDRAM controller's SNI port, written from `rtl/upstream/sdram.sv`. It's
   a model; the real controller doesn't run under Icarus (crash on arrays of packed structs), and

@@ -1,5 +1,5 @@
 diff --git a/rtl/upstream/main.v b/rtl/upstream/main.v
-index dba1449..5b04939 100644
+index 98e7eef..5e05175 100644
 --- a/rtl/upstream/main.v
 +++ b/rtl/upstream/main.v
 @@ -1,4 +1,15 @@
@@ -19,7 +19,15 @@ index dba1449..5b04939 100644
  	input             RESET_N,
  
  	input             MCLK,
-@@ -141,16 +152,6 @@ module main (
+@@ -130,6 +141,7 @@ module main (
+ 	input             SS_LOAD,
+ 	input       [1:0] SS_SLOT,
+ 	output            SS_AVAIL,
++	output            SS_ENGINE_BUSY, // Pocket: save/load routine running
+ 
+ 	input      [63:0] SS_DDR_DI,
+ 	input             SS_DDR_ACK,
+@@ -144,16 +156,6 @@ module main (
  );
  
  parameter USE_DLH = 1'b1;
@@ -36,3 +44,11 @@ index dba1449..5b04939 100644
  
  wire [23:0] CA;
  wire        CPURD_N;
+@@ -1034,6 +1036,7 @@ end else begin
+ end
+ endgenerate
+ 
++assign SS_ENGINE_BUSY = SS_BUSY;
+ assign SS_AVAIL = ~|{ROM_TYPE[7:4]} | MAP_ACTIVE[3] | (ROM_TYPE[7:6] == 2'b10) | MAP_ACTIVE[2] | MAP_ACTIVE[0]; // Basic carts + SA1 + DSPn + GSU + CX4
+ 
+ assign TURBO_ALLOW = ~(MAP_ACTIVE[3] | MAP_ACTIVE[1] | SS_BUSY);

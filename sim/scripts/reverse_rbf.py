@@ -24,6 +24,8 @@ VARIANT_OUTPUT = {
     "pal": "snes_pal.rev",
     "none_pal": "snes_pal.rev",
     "ntsc_spc": "snes_spc.rev",
+    "ntsc_ss": "snes_main_ss.rev",
+    "pal_ss": "snes_pal_ss.rev",
 }
 
 REVERSE_TABLE = bytes(int(f"{i:08b}"[::-1], 2) for i in range(256))

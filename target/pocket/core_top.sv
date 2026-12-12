@@ -326,6 +326,10 @@ module core_top (
     if (bridge_addr[31:28] == 4'h2) begin
       bridge_rd_data <= sd_read_data;
     end
+
+    if (bridge_addr[31:28] == 4'h4) begin
+      bridge_rd_data <= ss_bridge_rd_data;
+    end
   end
 
   always @(posedge clk_74a) begin
@@ -411,10 +415,12 @@ module core_top (
 
   wire dataslot_allcomplete;
 
-  wire savestate_supported = 0;
-  wire [31:0] savestate_addr;
+  // Save states: only bitstreams built with USE_SS = 1 support them
+  wire savestate_supported;
+  wire [31:0] savestate_addr = 32'h4000_0000;
   wire [31:0] savestate_size;
-  wire [31:0] savestate_maxloadsize;
+  wire [31:0] savestate_maxloadsize = 32'h0010_0000;  // one 1 MiB slot
+  wire [31:0] ss_bridge_rd_data;
 
   wire savestate_start;
   wire savestate_start_ack;
@@ -770,6 +776,25 @@ module core_top (
       .clk_sys_21_48(clk_sys_21_48),
 
       .core_reset(~pll_core_locked || reset_button_s),
+
+      .clk_74a(clk_74a),
+      .ss_supported(savestate_supported),
+      .savestate_start(savestate_start),
+      .savestate_start_ack(savestate_start_ack),
+      .savestate_start_busy(savestate_start_busy),
+      .savestate_start_ok(savestate_start_ok),
+      .savestate_start_err(savestate_start_err),
+      .savestate_load(savestate_load),
+      .savestate_load_ack(savestate_load_ack),
+      .savestate_load_busy(savestate_load_busy),
+      .savestate_load_ok(savestate_load_ok),
+      .savestate_load_err(savestate_load_err),
+      .savestate_size(savestate_size),
+      .bridge_rd(bridge_rd),
+      .bridge_wr(bridge_wr),
+      .bridge_addr(bridge_addr),
+      .bridge_wr_data(bridge_wr_data),
+      .ss_bridge_rd_data(ss_bridge_rd_data),
 
       .rtc(rtc),
 
