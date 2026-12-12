@@ -55,6 +55,12 @@ Key facts:
   the engine. It needs a rewrite.
 - `core_top.sv` has `savestate_supported = 0`; `SNES.sv` ties the `SS_*` ports to 0.
 - `README.md` still says save states won't be supported; this is outdated.
+- Scope decision: save states only for chipless + DSP-1..4 games, in a **separate bitstream**
+  (DSPn + `USE_SS`, no SA-1/GSU/CX4), chosen by the Chip32 loader. All chips + SS is ~113 % of the
+  FPGA; DSPn + SS is ~69 % (synthesis estimates).
+- To measure `USE_SS` resource use, the `SS_*` ports must be driven by something non-constant;
+  tied to 0, Quartus prunes the engine. The uncommitted "TEMPORARY fit probe" in `SNES.sv`/`core_top.sv`
+  does that.
 
 - The engine's 65816 routine (`savestates.bin`, from upstream `src/savestates*.asm`) must be
   present in ROM space at `$FF:0000`. It isn't in this repo (Copybara only syncs `rtl/`).

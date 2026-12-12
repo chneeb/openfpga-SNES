@@ -85,6 +85,53 @@ the Pocket) that both the engine and the host bridge can access.
   (TNS −105 ns) in the slow 85 °C model. Per-clock Fmax (29.6 / 95.2 MHz) is above target, so the
   failing paths are likely crossings between the two related PLL clocks. With only ~740 ALMs
   free, `USE_SS = 1` may not fit without trimming something. Compare against these numbers.
+- **`USE_SS = 1` fit checks (synthesis estimates, 2026-12-12).** The engine's ports were driven by a
+  temporary fit probe (APF `savestate_start/load` + loopback buffer stub), because with the ports
+  tied to 0 Quartus removes 227 engine registers and the numbers mean nothing.
+
+  | Configuration | Est. ALMs | Of 18,480 | Registers |
+  |---|---|---|---|
+  | Baseline `ntsc` (CX4+GSU+SA-1+DSPn, no SS) | 17,627 | 95 % | 11,957 |
+  | `ntsc` + SS (all chips) | 20,967 | **113 %: doesn't fit** | 12,809 |
+  | DSPn + SS (no CX4/GSU/SA-1) | 12,797 | **69 %** | 9,507 |
+
+  **Full build `ntsc_ss` (DSPn + SS, with the fit probe), 2026-12-12:** fits,
+  **12,650 / 18,480 ALMs (68 %)**, 10,524 registers, 247 / 308 RAM blocks, 19 DSP blocks; 19 min.
+  Timing (slow 85 °C model) compared with the baseline `ntsc`:
+
+  | Clock | Baseline worst slack / TNS | `ntsc_ss` worst slack / TNS |
+  |---|---|---|
+  | 21.48 MHz SNES (`general[1]`) | −6.1 ns / −1912 ns | −3.4 ns / −652 ns |
+  | 85.9 MHz memory (`general[0]`) | −2.9 ns / −105 ns | **−6.6 ns / −510 ns** |
+
+  All failing paths cross between the two related PLL clocks. Into the memory clock, the top 400
+  failing paths all run from the 65816 address logic (`P65C816` `AddrGen`/`MCode`) into the
+  **ARAM PSRAM controller** (`psram:aram`). This is very likely new with `USE_SS`: the save-state
+  routine reaches ARAM through the CPU bus (`aram_sel`, `SS_EXT_ADDR`), so the ARAM address/data
+  mux now depends on CPU address decoding. Fix options: register the ARAM request in `clk_sys`
+  before it reaches the PSRAM controller, or add a justified multicycle constraint. Into the SNES
+  clock, the failing paths are PSRAM/SDRAM read data → SMP/SPC700, DSP and 65816, similar in kind to
+  the baseline's violations.
+
+  The `savestates` module itself is small (852 ALUTs, 397 registers in the DSPn + SS build). Most of
+  the +3,340 ALMs in the all-chips build come from the save-state hooks spread across the PPU, SMP,
+  DSP and the enhancement chips.
+
+- **Decision (2026-12-12): save states only in a new bitstream for chipless and DSP-1..4 games**
+  (e.g. *Super Mario Kart*, *Dungeon Master*). SA-1, GSU and CX4 games keep using the existing
+  `main` bitstream without save states. Their in-game battery saves are unaffected. Implementation:
+  - New bitstreams (`generate.tcl` variants `ntsc_ss` / `pal_ss`) built with `USE_DSPn = 1`, `USE_SS = 1`,
+    `USE_CX4 = USE_GSU = USE_SA1 = 0`. Add it to `core.json` `cores`, `generate.tcl`, `build.ps1`,
+    `sim/scripts/reverse_rbf.py` and the CI matrix.
+  - Chip32 loader (`support/loader.asm`): route chipless and DSP games (upstream ROM type `$8x`, see
+    `ROM_DSP`/`ROM_DSP_MASK` in `savestates.asm`) to the new bitstream. Everything else keeps the
+    current routing.
+  - Bitstreams without save states keep `savestate_supported = 0`.
+  - PAL: the loader sends PAL games to `snes_pal.rev` before any other check, and an NTSC
+    bitstream can't run them correctly (different master clock via `PAL_PLL`, PAL video timing).
+    So PAL games get save states only through a matching `pal_ss` bitstream. `generate.tcl` has
+    both `ntsc_ss` and `pal_ss` variants. The loader's PAL branch then has to choose between
+    `pal` and `pal_ss` by chip type, the same way as for NTSC.
 
 ### 2.2 Provide `savestates.bin` at `$FF:0000`
 - Get `src/savestates*.asm` from upstream and assemble it with bass, or take `boot1.rom` from
