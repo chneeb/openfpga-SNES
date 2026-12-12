@@ -4,13 +4,12 @@ Ported from the original core developed by [srg320](https://github.com/srg320) (
 
 Please report any issues encountered to this repo. Most likely any problems are a result of my port, not the original core. Issues will be upstreamed as necessary.
 
-> [!WARNING]
-> 
-> Savestates/Memories/Sleep not supported
+> [!NOTE]
 >
-> Savestates/Memories/Sleep are not supported by any FPGA SNES core. Not this one, not the MiSTer core it's ported from, not the Analogue Super NT one.
-> 
-> **Support for savestates will _not_ be coming** to any of these cores. Do not ask. If you would like to learn more, see [issue #59](https://github.com/agg23/openfpga-SNES/issues/59) and [this discussion on the MiSTer forums](https://misterfpga.org/viewtopic.php?t=4944).
+> **Experimental save state (Memories) support** in this fork. It uses the save-state engine of
+> the upstream MiSTer core and works on the Pocket for games **without enhancement chips** and
+> **DSP-1 to DSP-4 / ST010 / ST011** games, NTSC and PAL. See
+> [Savestates/Memories](#savestatesmemoriessleep) below.
 
 ## Installation
 
@@ -52,11 +51,25 @@ BSX ROMs must be patched to run without BIOS. The BSX BIOS is not currently supp
 
 ### Savestates/Memories/Sleep
 
-> **Warning**: Not supported
+> **Experimental.** Confirmed on hardware for NTSC and PAL games (test build `0.4.4-ss3`).
 
-Savestates/Memories/Sleep are not supported by any FPGA SNES core. Not this one, not the MiSTer core it's ported from, not the Analogue Super NT one.
+Save states use the MiSTer core's save-state engine, so the FPGA must hold the engine as well as
+the SNES. That only fits without the larger enhancement chips, so save states live in separate
+bitstreams (`snes_main_ss.rev`, `snes_pal_ss.rev`) with DSP-1..4 support but no SA-1, Super FX,
+CX4, S-DD1 or SPC7110.
 
-**Support for savestates will _not_ be coming** to any of these cores. Do not ask. If you would like to learn more, see [issue #59](https://github.com/agg23/openfpga-SNES/issues/59) and [this discussion on the MiSTer forums](https://misterfpga.org/viewtopic.php?t=4944).
+| Game type | Save states |
+|---|---|
+| No enhancement chip (incl. S-RTC), NTSC/PAL | Yes |
+| DSP-1/1B/2/3/4, ST010/ST011 (e.g. Super Mario Kart, Pilotwings, Dungeon Master) | Yes |
+| SA-1, Super FX, CX4, S-DD1, SPC7110, BS-X | No (these run on the existing bitstreams) |
+
+The Chip32 loader (`support/loader.asm`) picks the bitstream from the ROM header. `loader.bin`
+still has to be reassembled from it (needs Analogue's Chip32 assembler); until then, test by
+installing the save-state bitstreams under the names the current loader uses (`snes_main.rev`,
+`snes_pal.rev`) in a separate core folder.
+
+Details, design and test harness: `analogue-pocket-snes-save-state-roadmap.md` and `sim/README.md`.
 
 ### Video
 

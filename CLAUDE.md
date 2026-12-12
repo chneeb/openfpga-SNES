@@ -57,7 +57,11 @@ Key facts:
 - `target/pocket/save_state_controller.sv` was written for a streaming interface and doesn't match
   the engine. It needs a rewrite.
 - `core_top.sv` has `savestate_supported = 0`; `SNES.sv` ties the `SS_*` ports to 0.
-- `README.md` still says save states won't be supported; this is outdated.
+- Status: save/restore of Memories works on hardware for NTSC and PAL (test core 0.4.4-ss3,
+  separate `Cores/chneeb.SNES` folder with the `_ss` bitstreams under the old file names).
+- `core.json` needs `"sleep_supported": true`, or the Pocket refuses Memories without asking the core.
+- `core_constraints.sdc` only covers the NTSC PLL in its clock groups; PAL builds get bogus
+  clk_74a/PLL violations and a ~55 min fitter run.
 - Scope decision: save states only for chipless + DSP-1..4 games, in a **separate bitstream**
   (DSPn + `USE_SS`, no SA-1/GSU/CX4), chosen by the Chip32 loader. All chips + SS is ~113 % of the
   FPGA; DSPn + SS is ~69 % (synthesis estimates).

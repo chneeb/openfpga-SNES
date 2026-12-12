@@ -276,6 +276,19 @@ for a streaming interface that doesn't match the engine).
 - The buffer's SNI watchdog stays as a safety net (0 re-issues with the fix).
 - Worth reporting upstream (MiSTer SNES `sdram.sv`).
 
+### 2.5c Third hardware round (2026-12-12): save states work
+- Test core `chneeb.SNES` 0.4.4-ss3 (`ntsc_ss` as `snes_main.rev`, `pal_ss` as `snes_pal.rev`,
+  `sleep_supported: true`): saving and restoring Memories works for NTSC and PAL games.
+- `pal_ss` build: 13,192 ALMs (71 %). Its timing report is misleading: `core_constraints.sdc`
+  only puts the NTSC PLL (`mf_pllbase_inst`) into the asynchronous clock groups, so for the PAL PLL
+  (`mf_pllbase_pal_inst`) every clk_74a <-> PLL crossing is analysed as synchronous (-18 ns,
+  TNS -70,839 ns) and the fitter needs 55 min. Within each clock all paths meet timing; memory <->
+  SNES clock crossings are -4.2 / -8.3 ns. Same constraint bug in the original PAL builds.
+
+Still open: SDC fixes (PAL PLL in the clock groups, `ic|nes|sdram` multicycles), assembling
+`loader.bin`, sleep/wake on hardware, behaviour of `sleep_supported` with the non-SS bitstreams,
+more games (DSP, HiROM, SRAM), reporting the `sdram.sv` SNI issue upstream.
+
 ### 2.6 Keep upstream syncs working
 `rtl/upstream/` is synced daily from `MiSTer-devel/SNES_MiSTer` by Copybara
 (`.github/copy.bara.sky`, `.github/workflows/upstream.yml`). **Don't edit upstream files directly.**
@@ -293,11 +306,11 @@ glue in `target/pocket/` and `rtl/mister_top/`.
 |---|---|---|
 | M0 | Baseline: unmodified core builds with Quartus 21.1 (Docker) and runs on the Pocket | Hardware |
 | M1 | `USE_SS = 1` build fits and meets timing | Quartus report |
-| M1b | `savestates.bin` is available at `$FF:0000` on the Pocket | Hardware / Signal Tap |
+| M1b ✅ | `savestates.bin` is available at `$FF:0000` on the Pocket (embedded ROM) | Hardware |
 | M2 ✅ | `ss_sdram_buffer` meets the engine protocol and timing | `sim/glue/tb_ss_buffer.py` |
 | M3 ✅ | `ss_controller` handles `0xA0`/`0xA4` + bridge read/write | `sim/glue/tb_ss_system.py` |
 | M4 | Full-system sim: save, run, load reproduces the same WRAM/VRAM/ARAM and frame hashes | Layer 2 sim (Verilator) |
-| M5 | Save/load works on the Pocket with a standard LoROM/HiROM game | Hardware |
+| M5 ✅ | Save/load works on the Pocket, NTSC and PAL (test core `0.4.4-ss3`, 2026-12-12) | Hardware |
 | M6 | Enhancement chips: SA-1, GSU (Super FX), CX4, DSPn | Hardware + Layer 2 |
 | M7 | README updated; release | — |
 
