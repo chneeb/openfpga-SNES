@@ -125,7 +125,8 @@ the Pocket) that both the engine and the host bridge can access.
   ignores them ("could not be matched"), so the shipped bitstreams are analysed with single-cycle
   crossings too. Fixing this needs the real hierarchy (`ic|snes|sdram|*`, `ic|snes|aram|*`,
   `ic|snes|wram|*`) **and** a check that each crossing really has a multicycle protocol; then the
-  remaining violations show what is actually at risk. Not done yet; worth doing before a release.
+  remaining violations show what is actually at risk. Done for the clock groups and `sdram` in 2.5f;
+  the `psram` crossings remain.
 
   The `savestates` module itself is small (852 ALUTs, 397 registers in the DSPn + SS build). Most of
   the +3,340 ALMs in the all-chips build come from the save-state hooks spread across the PPU, SMP,
@@ -284,7 +285,7 @@ for a streaming interface that doesn't match the engine).
   TNS -70,839 ns) and the fitter needs 55 min. Within each clock all paths meet timing; memory <->
   SNES clock crossings are -4.2 / -8.3 ns. Same constraint bug in the original PAL builds.
 
-Still open: SDC fixes (PAL PLL in the clock groups, `ic|nes|sdram` multicycles), sleep/wake on hardware, behaviour of `sleep_supported` with the non-SS bitstreams,
+Still open: SNES<->psram timing (RTL, see 2.5f), sleep/wake on hardware, behaviour of `sleep_supported` with the non-SS bitstreams,
 more games (DSP, HiROM, SRAM), reporting the `sdram.sv` SNI issue upstream.
 
 ### 2.5d SDRAM refresh (2026-12-13)
@@ -320,6 +321,24 @@ more games (DSP, HiROM, SRAM), reporting the `sdram.sv` SNI issue upstream.
   report the bitstream as unsupported. Renamed to `snes_ss.rev` (CI matrix entry `ss`).
 - Hardware (test core 0.4.4-ss6: new loader, `snes_ss.rev`/`snes_pal_ss.rev` with the refresh fix,
   0.4.4 release bitstreams for the rest): F-Zero (NTSC) and Super Star Wars (PAL) load and save.
+
+### 2.5f Timing constraints (2026-12-13)
+- `core_constraints.sdc` named only the NTSC PLL in the clock groups, so in PAL builds every
+  clk_74a <-> PLL crossing was analysed as synchronous (-18 ns, 55 min fitter). The SDRAM multicycles
+  (`ic|nes|sdram|*`), `ic|nes|mapper_flags*` and an audio PLL group matched nothing (NES template).
+- New: clock groups on `ic|mp1|mf_pllbase*|...` (both PLLs); SNES <-> `sdram` max delays 20/23 ns
+  as in MiSTer's `SNES.sdc`, on `ic|snes|main|*` / `ic|snes|sdram|*`; dead lines removed. No
+  "Ignored filter" warnings.
+- STA on the existing fits (slow 85C setup): PAL clk_74a -15.1 -> +1.9 ns, SNES clock -18.1 ->
+  -3.1 ns, memory clock -8.3 -> -7.6 ns; NTSC unchanged apart from sdram paths (-5.8 / -3.7 ns).
+- Full `pal_ss` build with the new SDC: 24 min (was 55), 13,262 ALMs (72 %), setup memory clock
+  -6.4 ns, SNES clock -3.3 ns, clk_74a +2.9 ns, hold clean, no ignored constraints.
+- Left: SNES <-> `psram` (WRAM/ARAM) crossings (NTSC: 418 endpoints psram data_out -> SMP/CPU/DSP,
+  worst -3.7 ns; 230 SNES -> psram latched_data_in/cram_data, worst -5.8 ns, mostly the save-state
+  ARAM path). The released 0.4.4 all-chips build fails the same class (SNES clock -6.1 ns). psram.sv latches `write_en`/`read_en`/`data_in`
+  in any clk_mem cycle, so there's no multicycle to declare; fixing it needs RTL (e.g. sample one
+  clk_mem cycle after the request). Fast-corner hold -0.001/-0.037 ns on clk_mem is unchanged from
+  the old SDC.
 
 ### 2.6 Keep upstream syncs working
 `rtl/upstream/` is synced daily from `MiSTer-devel/SNES_MiSTer` by Copybara

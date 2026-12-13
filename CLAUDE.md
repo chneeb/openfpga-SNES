@@ -65,8 +65,11 @@ Key facts:
 - `loader.bin` is built from `support/loader.asm` by `support/build_loader.sh` (bass + Chip32
   arch, see the script header). Check routing with agg23/openfpga-chip32-sim.
 - `core.json` needs `"sleep_supported": true`, or the Pocket refuses Memories without asking the core.
-- `core_constraints.sdc` only covers the NTSC PLL in its clock groups; PAL builds get bogus
-  clk_74a/PLL violations and a ~55 min fitter run.
+- `core_constraints.sdc`: clock groups match both PLLs (`mf_pllbase*`: NTSC `mf_pllbase_inst`, PAL
+  `mf_pllbase_pal_inst`); SNES<->`sdram` use MiSTer's max delays (20/23 ns) on `ic|snes|...`.
+  Remaining setup violations are real SNES<->`psram` (WRAM/ARAM) crossings: psram.sv samples its
+  inputs every clk_mem cycle, so they need an RTL fix, not a constraint. Check the STA report for
+  "Ignored filter" warnings after changing the SDC.
 - Scope decision: save states only for chipless + DSP-1..4 games, in a **separate bitstream**
   (DSPn + `USE_SS`, no SA-1/GSU/CX4), chosen by the Chip32 loader. All chips + SS is ~113 % of the
   FPGA; DSPn + SS is ~69 % (synthesis estimates).
