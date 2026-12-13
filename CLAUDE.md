@@ -57,8 +57,13 @@ Key facts:
 - `target/pocket/save_state_controller.sv` was written for a streaming interface and doesn't match
   the engine. It needs a rewrite.
 - `core_top.sv` has `savestate_supported = 0`; `SNES.sv` ties the `SS_*` ports to 0.
-- Status: save/restore of Memories works on hardware for NTSC and PAL (test core 0.4.4-ss3,
-  separate `Cores/chneeb.SNES` folder with the `_ss` bitstreams under the old file names).
+- Status: save/restore of Memories works on hardware for NTSC and PAL (test core 0.4.4-ss6 in a
+  separate `Cores/chneeb.SNES` folder: new loader, `snes_ss.rev`/`snes_pal_ss.rev`, 0.4.4 release
+  bitstreams for chip games).
+- `core.json` `cores[].filename` and `name`: at most 15 characters, or the Pocket reports the
+  bitstream as unsupported.
+- `loader.bin` is built from `support/loader.asm` by `support/build_loader.sh` (bass + Chip32
+  arch, see the script header). Check routing with agg23/openfpga-chip32-sim.
 - `core.json` needs `"sleep_supported": true`, or the Pocket refuses Memories without asking the core.
 - `core_constraints.sdc` only covers the NTSC PLL in its clock groups; PAL builds get bogus
   clk_74a/PLL violations and a ~55 min fitter run.

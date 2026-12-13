@@ -55,7 +55,7 @@ BSX ROMs must be patched to run without BIOS. The BSX BIOS is not currently supp
 
 Save states use the MiSTer core's save-state engine, so the FPGA must hold the engine as well as
 the SNES. That only fits without the larger enhancement chips, so save states live in separate
-bitstreams (`snes_main_ss.rev`, `snes_pal_ss.rev`) with DSP-1..4 support but no SA-1, Super FX,
+bitstreams (`snes_ss.rev`, `snes_pal_ss.rev`) with DSP-1..4 support but no SA-1, Super FX,
 CX4, S-DD1 or SPC7110.
 
 | Game type | Save states |
@@ -64,10 +64,9 @@ CX4, S-DD1 or SPC7110.
 | DSP-1/1B/2/3/4, ST010/ST011 (e.g. Super Mario Kart, Pilotwings, Dungeon Master) | Yes |
 | SA-1, Super FX, CX4, S-DD1, SPC7110, BS-X | No (these run on the existing bitstreams) |
 
-The Chip32 loader (`support/loader.asm`) picks the bitstream from the ROM header. `loader.bin`
-still has to be reassembled from it (needs Analogue's Chip32 assembler); until then, test by
-installing the save-state bitstreams under the names the current loader uses (`snes_main.rev`,
-`snes_pal.rev`) in a separate core folder.
+The Chip32 loader (`support/loader.asm`, assembled to `loader.bin` with
+`support/build_loader.sh`) picks the bitstream from the ROM header: `snes_ss.rev` /
+`snes_pal_ss.rev` for games without a chip or with a DSP, the existing bitstreams for everything else.
 
 Details, design and test harness: `analogue-pocket-snes-save-state-roadmap.md` and `sim/README.md`.
 

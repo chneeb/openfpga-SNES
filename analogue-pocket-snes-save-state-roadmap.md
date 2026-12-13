@@ -236,9 +236,9 @@ for a streaming interface that doesn't match the engine).
   `.github/upstream_patches/main.v.patch` (regenerated from pristine upstream and verified to
   reproduce the repo's `main.v`), so the daily sync keeps it.
 - Loader (`support/loader.asm`): no chip (incl. S-RTC) or chip nibble `0x8`-`0xB` (DSP1-4,
-  ST010/011) → core 3 `main_ss` (`snes_main_ss.rev`) / core 4 `PAL_SS` (`snes_pal_ss.rev`);
+  ST010/011) → core 3 `main_ss` (`snes_ss.rev`) / core 4 `PAL_SS` (`snes_pal_ss.rev`);
   everything else unchanged. `core.json`, `reverse_rbf.py` and the CI matrix know the new cores.
-  `loader.bin` must be reassembled with Analogue's Chip32 assembler (bass fork; not installed here).
+  `loader.bin` is assembled with `support/build_loader.sh` (see 2.5e).
   Chipless games lose nothing: the `_ss` builds only drop chips those games don't use (MSU-1 is
   off in every Pocket variant).
 - Still open: the CPU → ARAM timing path.
@@ -284,8 +284,7 @@ for a streaming interface that doesn't match the engine).
   TNS -70,839 ns) and the fitter needs 55 min. Within each clock all paths meet timing; memory <->
   SNES clock crossings are -4.2 / -8.3 ns. Same constraint bug in the original PAL builds.
 
-Still open: SDC fixes (PAL PLL in the clock groups, `ic|nes|sdram` multicycles), assembling
-`loader.bin`, sleep/wake on hardware, behaviour of `sleep_supported` with the non-SS bitstreams,
+Still open: SDC fixes (PAL PLL in the clock groups, `ic|nes|sdram` multicycles), sleep/wake on hardware, behaviour of `sleep_supported` with the non-SS bitstreams,
 more games (DSP, HiROM, SRAM), reporting the `sdram.sv` SNI issue upstream.
 
 ### 2.5d SDRAM refresh (2026-12-13)
@@ -307,6 +306,20 @@ more games (DSP, HiROM, SRAM), reporting the `sdram.sv` SNI issue upstream.
   build still showed the broken afterburners until the game reloaded its graphics (lost life):
   states store VRAM, so graphics that were already corrupted when saved come back. Delete
   Memories made with ss1..ss3.
+
+### 2.5e Loader assembled (2026-12-13)
+- Assembler: bass `devel` (ARM9/bass, 828ad2c; GCC 13+ needs `#include <stdexcept>` in
+  `nall/arithmetic/natural.hpp`) + `architectures/chip32.vm.arch` from open-fpga/bass-chip32
+  (9e4a919). Checks: Analogue's `chip32_test.asm` gives their `chip32_test.bin`; the pre-ec54f51
+  `loader.asm` gives the 0.4.4 `loader.bin` byte for byte. Script: `support/build_loader.sh`.
+- Chip32 simulator (agg23/openfpga-chip32-sim, `cargo build --release`, `chip32-sim-cli --bin
+  loader.bin --data-json <slot json> --json`): NTSC chipless/DSP ROMs → core 3, PAL → core 4;
+  headers patched to Super FX, SA-1, CX4 → 0/2, S-DD1, SPC7110 → 1; ST010 → 3/4; chip value sent
+  to the core is unchanged.
+- `core.json` `filename` is limited to **15 characters**: `snes_main_ss.rev` (16) made the Pocket
+  report the bitstream as unsupported. Renamed to `snes_ss.rev` (CI matrix entry `ss`).
+- Hardware (test core 0.4.4-ss6: new loader, `snes_ss.rev`/`snes_pal_ss.rev` with the refresh fix,
+  0.4.4 release bitstreams for the rest): F-Zero (NTSC) and Super Star Wars (PAL) load and save.
 
 ### 2.6 Keep upstream syncs working
 `rtl/upstream/` is synced daily from `MiSTer-devel/SNES_MiSTer` by Copybara

@@ -22,7 +22,7 @@ jobs:
       matrix:
         # core: ["main", "pal", "spc", "sa1gsu", "pal_sa1gsu"]
         # TODO: Add SA1/GSU cores
-        core: ["main", "pal", "spc", "main_ss", "pal_ss"]
+        core: ["main", "pal", "spc", "ss", "pal_ss"]
       fail-fast: false
 
     steps:
@@ -49,7 +49,7 @@ jobs:
                   spc)
                       echo "ntsc_spc"
                       ;;
-                  main_ss)
+                  ss)
                       echo "ntsc_ss"
                       ;;
                   pal_ss)
