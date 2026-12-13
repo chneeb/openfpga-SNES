@@ -271,8 +271,7 @@ for a streaming interface that doesn't match the engine).
   its command phase (≤4 clk_mem, ~45 ns later ROM data), SNI never starts together with a channel 0
   edge. Result: 0 data errors, 0 protocol violations, all ROM reads in time (also at 95 % ROM
   traffic, twice the bridge rate, 64 KiB). Builds without SNI traffic are unaffected.
-- `rfs1` back to 0: `main.REFRESH` never causes a refresh on the Pocket (see CLAUDE.md) and only
-  blocked SNI for ~1.9 µs per scanline, longer than a bridge read may take.
+- `rfs1` back to 0: superseded in 2.5d (that analysis was wrong; rfs1 = 0 means no refresh at all).
 - The buffer's SNI watchdog stays as a safety net (0 re-issues with the fix).
 - Worth reporting upstream (MiSTer SNES `sdram.sv`).
 
@@ -288,6 +287,26 @@ for a streaming interface that doesn't match the engine).
 Still open: SDC fixes (PAL PLL in the clock groups, `ic|nes|sdram` multicycles), assembling
 `loader.bin`, sleep/wake on hardware, behaviour of `sleep_supported` with the non-SS bitstreams,
 more games (DSP, HiROM, SRAM), reporting the `sdram.sv` SNI issue upstream.
+
+### 2.5d SDRAM refresh (2026-12-13)
+- Symptom: in Super Star Wars (PAL) the stage 1 explosion was blocky and the stage 2 afterburners
+  broken. Cause: with `rfs1 = 0` sdram.sv never issues AUTO REFRESH, so rarely read ROM rows decay.
+  Not a save-state bug; it affects every build of the new controller with `rfs1 = 0` (agg23's
+  unreleased port too; 0.4.4 still had the old controller, which refreshed when idle).
+- Earlier analysis was wrong: during REFRESH the CPU is halted, but `DSP_LHRomMap` (and the other
+  maps) pulse ROM_OE_N at every SYSCLKR/SYSCLKF with an unchanged address, and those edges are what
+  sdram.sv turns into refreshes. The layer 1b testbench didn't model those pulses.
+- Fix: `rfs1 = RESET_N ? main.REFRESH : RFSH` (as MiSTer). The sdram.sv patch no longer blocks SNI
+  for the whole rfs1 window (~160 clk_mem per scanline, which broke host reads: 34 errors), only
+  during each refresh plus tRFC (`rfs_guard`, 10 cycles).
+- Testbench: ROM_OE pulses as in the ROM maps (also during REFRESH), model counts refreshes and
+  tRFC violations. Without rfs1: 0 refreshes. With the fix: ~10 refreshes per scanline (~10,000
+  per 64 ms), 0 data, protocol, ROM and tRFC errors (seeds 1/2/11, and the 95 % ROM / gap 40 /
+  64 KiB stress run).
+- Hardware (test core 0.4.4-ss4): effects correct in new games. A save state made with an older
+  build still showed the broken afterburners until the game reloaded its graphics (lost life):
+  states store VRAM, so graphics that were already corrupted when saved come back. Delete
+  Memories made with ss1..ss3.
 
 ### 2.6 Keep upstream syncs working
 `rtl/upstream/` is synced daily from `MiSTer-devel/SNES_MiSTer` by Copybara

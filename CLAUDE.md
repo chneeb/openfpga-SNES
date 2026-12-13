@@ -75,9 +75,12 @@ Key facts:
   makes ROM edges wait for the SNI command phase (≤4 clk_mem); no effect without SNI traffic.
   Regenerate it from pristine upstream like `main.v.patch`. Test: `sim/sdram/run.sh` (real
   `sdram.sv` + SDRAM model + buffer, Verilator).
-- `rfs1` of `sdram` is tied to 0 in all builds. `main.REFRESH` can't help on the Pocket: sdram.sv
-  only refreshes on a `rd0` edge while `rfs1` is high, and REFRESH is high exactly while the CPU is
-  halted. So SDRAM is never auto-refreshed; data lives on retention (seconds).
+- SDRAM refresh: sdram.sv only refreshes on a `rd0` edge that repeats the last address while `rfs1`
+  is high. `rfs1` = `main.REFRESH` (SNES WRAM refresh window; the CPU is halted but the ROM maps keep
+  pulsing ROM_OE_N with the same address), ~10 refreshes per scanline, as on MiSTer. With `rfs1 = 0`
+  (agg23's port of the new controller, never released) the SDRAM is never refreshed and rarely read
+  ROM data decays (broken graphics, confirmed on hardware). The sdram.sv patch only blocks SNI around
+  each refresh (`rfs_guard`, tRFC), not for the whole window.
 - With the `SS_*` ports tied to constants, Quartus prunes the whole engine; resource numbers are
   only meaningful with the real wiring.
 - The engine's 65816 routine (`savestates.bin`, from upstream `src/savestates*.asm`) must be

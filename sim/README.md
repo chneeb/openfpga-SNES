@@ -17,7 +17,7 @@ Test harness for the Pocket save-state work. Background and plan:
 | Task | Where | Command (from repo root) |
 |---|---|---|
 | Layer 1 tests | Host, `.venv` | `make -C sim/glue` |
-| Layer 1b (real SDRAM) | Host | `sim/sdram/run.sh` (`-GSEED=n`, `-GROM_PCT=95`, `-GHOST_GAP=40`, `-GN_WORDS=8192`) |
+| Layer 1b (real SDRAM) | Host | `sim/sdram/run.sh` (`-GSEED=n`, `-GROM_PCT=95`, `-GHOST_GAP=40`, `-GN_WORDS=8192`, `-GRFS1=0` = no refresh) |
 | Waveforms | Host | `make -C sim/glue waves`, then `gtkwave sim/glue/sim_build/<dut>/<dut>.fst` |
 | Lint RTL | Host | `verilator --lint-only -Wall <files>` |
 | VHDL → Verilog (Layer 2) | Host | `ghdl --synth --std=08 --out=verilog ...` |

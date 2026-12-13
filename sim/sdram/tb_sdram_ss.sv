@@ -1,6 +1,7 @@
 // Layer 1b: ss_sdram_buffer against the REAL rtl/upstream/sdram.sv and a
 // behavioural SDRAM (sdram_model.sv), with CPU-like ROM traffic on channel 0
-// (CPU halted during the SNES WRAM refresh). Sim only (Verilator --timing).
+// (like the DSP/LoROM/HiROM maps: ROM_OE pulses twice per CPU cycle, also while
+// the CPU is halted for the WRAM refresh). Sim only (Verilator --timing).
 //
 // Sequence (like a save, a Memory read-back, a Memory write and a load):
 //   1. engine writes N 64-bit words + the header (save)
@@ -17,6 +18,7 @@ module tb_sdram_ss;
   parameter int ROM_PCT = 60;    // CPU cycles that read ROM
   parameter int HOST_GAP = 70;   // clk_74a cycles between bridge strobes
   parameter int SEED = 1;
+  parameter bit RFS1 = 1;        // rfs1 = REFRESH (as SNES.sv), 0 = never refresh
 
   // Clocks: SNES 21.477 MHz, memory 4x, bridge 74.25 MHz
   bit clk_sys = 0, clk_mem = 0, clk_74a = 0;
@@ -29,7 +31,7 @@ module tb_sdram_ss;
   wire [12:0] SDRAM_A;
   wire [1:0] SDRAM_BA;
   wire SDRAM_DQML, SDRAM_DQMH, SDRAM_nCS, SDRAM_nWE, SDRAM_nRAS, SDRAM_nCAS;
-  int proto_errors;
+  int proto_errors, refreshes, trfc_viol;
 
   logic [23:0] rom_addr = 0;
   logic rom_rd = 0, refresh = 0;
@@ -45,7 +47,7 @@ module tb_sdram_ss;
       .SDRAM_nRAS(SDRAM_nRAS), .SDRAM_nCAS(SDRAM_nCAS), .SDRAM_CLK(), .SDRAM_CKE(),
       .init(1'b0), .clk(clk_mem),
       .addr0(rom_addr), .din0(16'd0), .dout0(rom_q), .wr0(1'b0), .rd0(rom_rd), .word0(1'b0),
-      .addr1(24'd0), .din1(16'd0), .dout1(), .wr1(1'b0), .rd1(1'b0), .rfs1(1'b0),  // as in SNES.sv
+      .addr1(24'd0), .din1(16'd0), .dout1(), .wr1(1'b0), .rd1(1'b0), .rfs1(RFS1 & refresh),
       .word1(1'b0),
       .sni_addr(sni_addr), .sni_din(sni_din), .sni_dout(sni_dout), .sni_wr_req(sni_wr_req),
       .sni_rd_req(sni_rd_req), .sni_word(sni_word), .sni_ready(sni_ready)
@@ -54,7 +56,7 @@ module tb_sdram_ss;
   sdram_model chip (
       .clk(clk_mem), .dq_w(SDRAM_DQ), .dq_r(SDRAM_DQ_IN), .a(SDRAM_A), .ba(SDRAM_BA), .ncs(SDRAM_nCS),
       .nras(SDRAM_nRAS), .ncas(SDRAM_nCAS), .nwe(SDRAM_nWE), .dqml(SDRAM_DQML),
-      .dqmh(SDRAM_DQMH), .errors(proto_errors)
+      .dqmh(SDRAM_DQMH), .errors(proto_errors), .refreshes(refreshes), .trfc_viol(trfc_viol)
   );
 
   // --------------------------------------------------------------- buffer
@@ -84,13 +86,17 @@ module tb_sdram_ss;
   );
 
   // ----------------------------------------------------- CPU / ROM traffic
-  // CPU cycles of 6 or 8 master clocks; ROM_OE active from clock 2 to the end;
-  // REFRESH for 40 master clocks every 1364 (one scanline), CPU halted.
+  // As DSP_LHRomMap/LoROM/HiROM: ROM_ADDR is latched at SYSCLKR, ROM_OE (rd0)
+  // pulses for one clock at SYSCLKR and at SYSCLKF of every CPU cycle, whatever
+  // the CPU accesses. CPU cycles are 6 or 8 master clocks; a ROM_PCT share
+  // reads a new ROM address (checked), the rest keep the address. REFRESH is high
+  // for 40 master clocks per scanline (1364); the CPU is halted then, so the
+  // address stays and the pulses (8-clock cycles) are where sdram.sv refreshes.
   int rom_checks = 0, rom_errors = 0;
   bit traffic_on = 1;
 
   function automatic logic [7:0] rom_byte(input logic [23:0] ad);
-    logic [15:0] w = {{1'b0, ad[23]}, ad[6:1], ad[21:14]} ^ 16'hA5C3;
+    logic [15:0] w;
     // pattern(bank, row, col): bank = {0, a[23]}, row = a[13:1], col = a[22:14]
     w = {{1'b0, ad[23]}, ad[6:1], ad[21:14]} ^ 16'hA5C3;
     return ad[0] ? w[15:8] : w[7:0];
@@ -100,29 +106,30 @@ module tb_sdram_ss;
     int line_clk = 0;
     repeat (200) @(posedge clk_sys);  // SDRAM init
     while (1) begin
-      int len = ($urandom_range(0, 1) != 0) ? 8 : 6;
-      if (line_clk < 40) begin
-        refresh = 1;
-        repeat (len) @(posedge clk_sys);
-      end else begin
-        refresh = 0;
-        if (traffic_on && $urandom_range(0, 99) < ROM_PCT) begin
-          logic [23:0] ad = {4'h0, 20'($urandom)};
-          @(posedge clk_sys);
-          rom_addr <= ad;
-          @(posedge clk_sys);
-          rom_rd <= 1;
-          repeat (len - 2) @(posedge clk_sys);
-          rom_checks++;
-          if (rom_q[7:0] !== rom_byte(ad)) begin
-            rom_errors++;
-            if (rom_errors <= 10)
-              $display("[%0t] ROM read %06h: got %02h, want %02h", $time, ad, rom_q[7:0],
-                       rom_byte(ad));
-          end
-          rom_rd <= 0;
-        end else repeat (len) @(posedge clk_sys);
+      bit halted = line_clk < 40;
+      int len = halted ? 8 : (($urandom_range(0, 1) != 0) ? 8 : 6);
+      bit check = !halted && traffic_on && $urandom_range(0, 99) < ROM_PCT;
+      logic [23:0] ad = {4'h0, 20'($urandom)};
+      refresh = halted;
+      // SYSCLKR at clock 2: new address + pulse; SYSCLKF at the last clock: pulse
+      repeat (2) @(posedge clk_sys);
+      if (check) rom_addr <= ad;
+      rom_rd <= 1;
+      @(posedge clk_sys);
+      rom_rd <= 0;
+      repeat (len - 4) @(posedge clk_sys);
+      if (check) begin
+        rom_checks++;
+        if (rom_q[7:0] !== rom_byte(ad)) begin
+          rom_errors++;
+          if (rom_errors <= 10)
+            $display("[%0t] ROM read %06h: got %02h, want %02h", $time, ad, rom_q[7:0],
+                     rom_byte(ad));
+        end
       end
+      rom_rd <= 1;
+      @(posedge clk_sys);
+      rom_rd <= 0;
       line_clk = (line_clk + len) % 1364;
     end
   end
@@ -238,9 +245,9 @@ module tb_sdram_ss;
     end
     $display("load done: max read ack latency %0d clk_sys", max_rd_lat);
 
-    $display("RESULT data_errors=%0d proto_errors=%0d rom_errors=%0d/%0d sni_reissues=%0d overflow=%0d max_wr_lat=%0d max_rd_lat=%0d",
+    $display("RESULT data_errors=%0d proto_errors=%0d rom_errors=%0d/%0d sni_reissues=%0d overflow=%0d max_wr_lat=%0d max_rd_lat=%0d refreshes/line=%0.1f trfc_viol=%0d",
              data_errors, proto_errors, rom_errors, rom_checks, retries, host_overflow,
-             max_wr_lat, max_rd_lat);
+             max_wr_lat, max_rd_lat, real'(refreshes) / ($time / 63.5e3), trfc_viol);
     $finish;
   end
 endmodule

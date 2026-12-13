@@ -147,13 +147,17 @@ module sdram
 	// Channel 0 edges arriving during the SNI command phase wait until it is
 	// done (at most 4 cycles), and SNI never starts together with a channel 0
 	// edge. Without SNI traffic nothing changes.
+	// SNI is not blocked for the whole rfs1 (SNES WRAM refresh) window, only
+	// during each refresh and tRFC after it (rfs_guard), so that the SNES refresh
+	// window doesn't stall SNI for ~160 cycles per scanline.
 	wire sni_cmd1 = is_sni[1] & (read[1] | write[1]);
 	reg  rd0_wait = 0, wr0_wait = 0;
 	wire rd0_edge = ((rd0 & ~old_rd0) | rd0_wait) & ~sni_cmd1;
 	wire wr0_edge = ((wr0 & ~old_wr0) | wr0_wait) & ~sni_cmd1;
 
+	reg  [3:0] rfs_guard = 0;
 	wire can_start_sni =
-		~rfs & ~rfs1 & ~(rd0 & ~old_rd0) & ~(wr0 & ~old_wr0) & ~rd0_wait & ~wr0_wait & (
+		~rfs & ~|rfs_guard & ~(rd0 & ~old_rd0) & ~(wr0 & ~old_wr0) & ~rd0_wait & ~wr0_wait & (
 			(~read[0] & ~read[1]) &
 			(~write[0] & ~write[1]));
 
@@ -211,6 +215,8 @@ module sdram
 				sni_ready <= 0;
 			end
 			
+			if (rd0_edge && !raw_req_test && rfs1) rfs_guard <= 4'd10;
+			else if (rfs_guard) rfs_guard <= rfs_guard - 4'd1;
 			rd0_wait <= sni_cmd1 & (rd0_wait | (rd0 & ~old_rd0));
 			wr0_wait <= sni_cmd1 & (wr0_wait | (wr0 & ~old_wr0));
 			{old_rd0,old_rd1} <= {rd0,rd1};

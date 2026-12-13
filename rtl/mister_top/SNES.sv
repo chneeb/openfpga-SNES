@@ -350,6 +350,8 @@ module MAIN_SNES (
   wire [15:0] ss_sni_din, ss_sni_dout;
   wire ss_sni_wr_req, ss_sni_rd_req, ss_sni_word, ss_sni_ready;
 
+  wire snes_refresh;  // SNES WRAM refresh (CPU halted), drives the SDRAM refresh
+
   main #(
       .USE_CX4(USE_CX4),
       .USE_SDD1(USE_SDD1),
@@ -497,7 +499,7 @@ module MAIN_SNES (
       // Outputs — unconnected
       .SYSCLKR_CE(),
       .SYSCLKF_CE(),
-      .REFRESH(),
+      .REFRESH(snes_refresh),
       .V224_MODE(),
       .SNI_JOY(),
       .MSU_AUDIO_RESUME(),
@@ -727,12 +729,15 @@ module MAIN_SNES (
       .dout1(),
       .wr1(1'b0),
       .rd1(1'b0),
-      // No refresh: sdram.sv only refreshes on a rd0 edge while rfs1 is high,
-      // and main.REFRESH is high exactly while the CPU is halted (no ROM
-      // reads), so on the Pocket it never refreshes; it would only block SNI
-      // accesses for ~1.9 us per scanline. SDRAM retention covers the snapshot
-      // (the Pocket reads/writes it right after a save / before a load).
-      .rfs1(1'b0),
+      // SDRAM refresh, as on MiSTer: sdram.sv refreshes on a rd0 edge that
+      // repeats the last address while rfs1 is high. During the SNES WRAM
+      // refresh (REFRESH, ~40 master clocks per scanline) the CPU is halted but
+      // the ROM maps keep pulsing ROM_OE_N with the same address: ~10 refreshes
+      // per scanline. With rfs1 = 0 the SDRAM is never refreshed and ROM data
+      // that isn't read often decays (broken graphics).
+      // In reset the RFSH pulses on rd0 refresh (rfs1 = RFSH, as MiSTer's
+      // RESET_REFRESH); there is no refresh during cart_download.
+      .rfs1(RESET_N ? snes_refresh : RFSH),
       .word1(1'b0),
 
       // SNI port: save-state snapshot buffer (channel 1, banks 2/3)

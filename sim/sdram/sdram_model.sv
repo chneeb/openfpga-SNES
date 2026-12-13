@@ -25,8 +25,12 @@ module sdram_model (
     input  wire        nwe,
     input  wire        dqml,
     input  wire        dqmh,
-    output int         errors
+    output int         errors,
+    output int         refreshes,     // AUTO REFRESH commands
+    output int         trfc_viol      // ACTIVE/REFRESH < TRFC cycles after a REFRESH
 );
+  localparam int TRFC = 6;  // ~63 ns at 85.9 MHz
+  longint      ref_at = -100;
   logic [15:0] mem[bit [33:0]];  // {bank, row, col[8:0]}
   logic [12:0] open_row[4];
   bit          is_open [4];
@@ -37,7 +41,11 @@ module sdram_model (
   bit          rd_next = 0, dq_oe = 0;
   assign dq_r = dq_oe ? dq_out : 16'hxxxx;
 
-  initial errors = 0;
+  initial begin
+    errors = 0;
+    refreshes = 0;
+    trfc_viol = 0;
+  end
 
   function automatic logic [15:0] pattern(input logic [1:0] b, input logic [12:0] r,
                                           input logic [8:0] c);
@@ -65,6 +73,7 @@ module sdram_model (
     if (!ncs) begin
       case ({nras, ncas, nwe})
         3'b011: begin  // ACTIVE
+          if (cyc - ref_at < TRFC) trfc_viol++;
           if (is_open[ba]) err($sformatf("ACTIVE on open bank %0d", ba));
           is_open[ba]  = 1;
           open_row[ba] = a;
@@ -89,6 +98,9 @@ module sdram_model (
         end
         3'b001: begin  // AUTO REFRESH
           for (int b = 0; b < 4; b++) if (is_open[b]) err($sformatf("REFRESH with bank %0d open", b));
+          if (cyc - ref_at < TRFC) trfc_viol++;
+          refreshes++;
+          ref_at = cyc;
         end
         3'b010: begin  // PRECHARGE
           if (a[10]) for (int b = 0; b < 4; b++) is_open[b] = 0;
